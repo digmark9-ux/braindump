@@ -34,6 +34,7 @@ export async function POST(req: NextRequest) {
       automationToken,
       dryRun = false,
       params = {},
+      preferences,
     } = await req.json();
 
     if (!automationId && !automationToken) {
@@ -71,13 +72,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Automation not found" }, { status: 404 });
     }
 
-    // Build the execution context (auto-fill signed-in user's email + live trace)
+    // Build the execution context (auto-fill signed-in user's email + live trace + memory)
     const resolvedParams: Record<string, string> = { ...(params || {}) };
     if (!resolvedParams.user_email && session.user?.email) {
       resolvedParams.user_email = session.user.email;
     }
     const trace = new TraceCollector();
-    const context = buildContext(session.accessToken, resolvedParams, dryRun, trace);
+    const context = buildContext(
+      session.accessToken,
+      resolvedParams,
+      dryRun,
+      trace,
+      preferences
+    );
 
     // Execute the script
     const startTime = Date.now();

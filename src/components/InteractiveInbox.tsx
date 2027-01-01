@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   TriageActionType,
   TriageCategory,
   TriageItem,
   TriageSuggestedAction,
 } from "@/app/api/triage/route";
+import type { UserPreferences } from "@/lib/preferences";
 
 interface ActionOutcome {
   ok: boolean;
@@ -21,6 +22,7 @@ interface ItemUIState {
   outcome?: ActionOutcome;
   error?: string;
   customInput?: string;
+  rated?: "up" | "down";
 }
 
 const CATEGORY_LABELS: Record<TriageCategory, string> = {
@@ -47,7 +49,22 @@ function formatDate(iso?: string): string {
   });
 }
 
-export default function InteractiveInbox() {
+interface InteractiveInboxProps {
+  preferences?: UserPreferences;
+  onLearnHabit?: (note: string) => void;
+  onFeedback?: (payload: {
+    kind: string;
+    rating: "up" | "down";
+    title: string;
+    note?: string;
+  }) => void;
+}
+
+export default function InteractiveInbox({
+  preferences,
+  onLearnHabit,
+  onFeedback,
+}: InteractiveInboxProps) {
   const [scope, setScope] = useState<"unread" | "recent">("unread");
   const [items, setItems] = useState<TriageItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -55,38 +72,46 @@ export default function InteractiveInbox() {
   const [scanError, setScanError] = useState<{ title: string; details?: string } | null>(null);
   const [filter, setFilter] = useState<"all" | "pending" | TriageCategory>("all");
   const [uiMap, setUiMap] = useState<Record<string, ItemUIState>>({});
+  const newsletterArchiveCountRef = useRef(0);
 
-  const scanInbox = useCallback(async (targetScope: "unread" | "recent") => {
-    setLoading(true);
-    setScanError(null);
-    try {
-      const res = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: targetScope, maxResults: 6 }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setScanError({
-          title: data.error || `Scan failed (${res.status})`,
-          details: data.details,
+  const scanInbox = useCallback(
+    async (targetScope: "unread" | "recent") => {
+      setLoading(true);
+      setScanError(null);
+      try {
+        const res = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scope: targetScope,
+            maxResults: 6,
+            preferences,
+          }),
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setScanError({
+            title: data.error || `Scan failed (${res.status})`,
+            details: data.details,
+          });
+          setLoading(false);
+          return;
+        }
+        setItems(Array.isArray(data.items) ? data.items : []);
+        setUiMap({});
+        setFilter("all");
+        setScanned(true);
+      } catch (err) {
+        setScanError({
+          title: "Network error scanning inbox.",
+          details: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
         setLoading(false);
-        return;
       }
-      setItems(Array.isArray(data.items) ? data.items : []);
-      setUiMap({});
-      setFilter("all");
-      setScanned(true);
-    } catch (err) {
-      setScanError({
-        title: "Network error scanning inbox.",
-        details: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [preferences]
+  );
 
   // Auto-scan unread emails the first time the user opens the Inbox tab
   useEffect(() => {
@@ -121,6 +146,7 @@ export default function InteractiveInbox() {
           },
           actionType,
           instruction,
+          preferences,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -136,11 +162,23 @@ export default function InteractiveInbox() {
         return;
       }
 
+      // Lightweight local habit learning
+      if (data.actionType === "archive" && item.category === "newsletter") {
+        newsletterArchiveCountRef.current += 1;
+        if (newsletterArchiveCountRef.current >= 2) {
+          onLearnHabit?.("Usually archives newsletters after skimming");
+        }
+      }
+      if (data.actionType === "log_sheet" && item.category === "invoice") {
+        onLearnHabit?.("Prefers logging invoices to Google Sheets");
+      }
+
       setUiMap((prev) => ({
         ...prev,
         [item.id]: {
+          ...prev[item.id],
           busy: false,
-          outcome: data as ActionOutcome,
+          outcome: data.actionType === "unarchive" ? undefined : (data as ActionOutcome),
           customInput: "",
         },
       }));
@@ -328,7 +366,74 @@ export default function InteractiveInbox() {
                   {/* Outcome banner when an action has been executed */}
                   {ui.outcome && (
                     <div className="triage-outcome">
-                      <div style={{ fontWeight: 600 }}>✓ {ui.outcome.headline}</div>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "0.5rem",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <span style={{ fontWeight: 600 }}>✓ {ui.outcome.headline}</span>
+                        <div style={{ display: "inline-flex", gap: "0.35rem", alignItems: "center" }}>
+                          {ui.outcome.actionType === "archive" && (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              disabled={ui.busy}
+                              onClick={() => runAction(item, "unarchive")}
+                            >
+                              Undo
+                            </button>
+                          )}
+                          {onFeedback && !ui.rated && (
+                            <>
+                              <button
+                                type="button"
+                                className="thumb-btn"
+                                aria-label="Good result"
+                                onClick={() => {
+                                  setUiMap((prev) => ({
+                                    ...prev,
+                                    [item.id]: { ...prev[item.id], rated: "up" },
+                                  }));
+                                  onFeedback({
+                                    kind: "triage_action",
+                                    rating: "up",
+                                    title: `${item.category}: ${ui.outcome?.actionType}`,
+                                  });
+                                }}
+                              >
+                                👍
+                              </button>
+                              <button
+                                type="button"
+                                className="thumb-btn"
+                                aria-label="Needs improvement"
+                                onClick={() => {
+                                  setUiMap((prev) => ({
+                                    ...prev,
+                                    [item.id]: { ...prev[item.id], rated: "down" },
+                                  }));
+                                  onFeedback({
+                                    kind: "triage_action",
+                                    rating: "down",
+                                    title: `${item.category}: ${ui.outcome?.actionType}`,
+                                  });
+                                }}
+                              >
+                                👎
+                              </button>
+                            </>
+                          )}
+                          {ui.rated && (
+                            <span style={{ fontSize: "0.75rem", color: "#86efac" }}>
+                              Saved {ui.rated === "up" ? "👍" : "👎"}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                       {ui.outcome.detail && (
                         <p className="triage-outcome-detail">{ui.outcome.detail}</p>
                       )}
@@ -346,7 +451,10 @@ export default function InteractiveInbox() {
                   )}
 
                   {ui.error && (
-                    <div className="result result-error" style={{ marginTop: "0.6rem", padding: "0.55rem 0.75rem" }}>
+                    <div
+                      className="result result-error"
+                      style={{ marginTop: "0.6rem", padding: "0.55rem 0.75rem" }}
+                    >
                       <span style={{ fontSize: "0.8rem" }}>{ui.error}</span>
                     </div>
                   )}
@@ -365,7 +473,13 @@ export default function InteractiveInbox() {
                       </button>
                     ))}
                     {ui.busy && (
-                      <span style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginLeft: "0.25rem" }}>
+                      <span
+                        style={{
+                          fontSize: "0.78rem",
+                          color: "var(--text-muted)",
+                          marginLeft: "0.25rem",
+                        }}
+                      >
                         Working...
                       </span>
                     )}

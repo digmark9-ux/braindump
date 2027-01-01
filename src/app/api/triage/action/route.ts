@@ -12,6 +12,7 @@ import { createGmailHelpers } from "@/lib/connectors/gmail";
 import { createCalendarHelpers } from "@/lib/connectors/calendar";
 import { createSheetsHelpers } from "@/lib/connectors/sheets";
 import { generate, generateJSON } from "@/lib/gemini";
+import { buildPreferenceInstruction, sanitizePreferences, type UserPreferences } from "@/lib/preferences";
 import type { TriageActionType } from "../route";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,7 @@ interface ActionRequest {
   };
   actionType: TriageActionType | "custom";
   instruction?: string;
+  preferences?: Partial<UserPreferences>;
 }
 
 export async function POST(req: NextRequest) {
@@ -41,11 +43,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { email, actionType, instruction = "" } = (await req.json()) as ActionRequest;
+    const { email, actionType, instruction = "", preferences } =
+      (await req.json()) as ActionRequest;
 
     if (!email?.id) {
       return NextResponse.json({ error: "Missing email details." }, { status: 400 });
     }
+
+    const prefs = sanitizePreferences(preferences);
+    const prefBlock = buildPreferenceInstruction(prefs);
 
     const gmail = createGmailHelpers(session.accessToken, false);
     const calendar = createCalendarHelpers(session.accessToken, false);
@@ -70,7 +76,7 @@ export async function POST(req: NextRequest) {
       }>(
         [
           "Pick the single best action for this user command on an email.",
-          'Allowed actionType values: "archive", "draft_reply", "create_event", "log_sheet", "deep_summary", "skip".',
+          'Allowed actionType values: "archive", "unarchive", "draft_reply", "create_event", "log_sheet", "deep_summary", "skip".',
           "",
           `Email subject: ${email.subject}`,
           `Email from: ${email.from}`,
@@ -85,9 +91,15 @@ export async function POST(req: NextRequest) {
       );
 
       if (
-        ["archive", "draft_reply", "create_event", "log_sheet", "deep_summary", "skip"].includes(
-          router.actionType
-        )
+        [
+          "archive",
+          "unarchive",
+          "draft_reply",
+          "create_event",
+          "log_sheet",
+          "deep_summary",
+          "skip",
+        ].includes(router.actionType)
       ) {
         resolvedType = router.actionType;
       }
@@ -113,6 +125,15 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (resolvedType === "unarchive") {
+      await gmail.unarchiveEmail(email.id);
+      return NextResponse.json({
+        ok: true,
+        actionType: "unarchive",
+        headline: "Restored to your Inbox",
+      });
+    }
+
     if (resolvedType === "deep_summary") {
       const text = await generate(
         [
@@ -124,8 +145,7 @@ export async function POST(req: NextRequest) {
           (email.body || email.snippet || "").slice(0, 6000),
         ].join("\n"),
         {
-          systemInstruction:
-            "You summarize emails clearly and concisely with crisp bullet points. No preamble.",
+          systemInstruction: `You summarize emails clearly and concisely with crisp bullet points. No preamble.\n\n${prefBlock}`,
         }
       );
       return NextResponse.json({
@@ -142,7 +162,7 @@ export async function POST(req: NextRequest) {
         : `Re: ${email.subject}`;
       const replyBody = await generate(
         [
-          "Write a concise, natural email reply to this message.",
+          "Write a natural email reply to this message.",
           ...(resolvedInstruction
             ? [`User direction: "${resolvedInstruction}"`]
             : []),
@@ -155,8 +175,7 @@ export async function POST(req: NextRequest) {
           "Return ONLY the reply body (no subject, headers, or extra commentary).",
         ].join("\n"),
         {
-          systemInstruction:
-            "You write concise, natural, professional email replies. Return only the reply body.",
+          systemInstruction: `You write natural, well-calibrated email replies. Return only the reply body.\n\n${prefBlock}`,
         }
       );
 
@@ -176,6 +195,7 @@ export async function POST(req: NextRequest) {
 
     if (resolvedType === "create_event") {
       const nowIso = new Date().toISOString();
+      const userTz = prefs.timezone || "UTC";
       const eventPlan = await generateJSON<{
         summary: string;
         start: string;
@@ -184,8 +204,9 @@ export async function POST(req: NextRequest) {
       }>(
         [
           `Current date/time (UTC): ${nowIso}`,
+          `User's local timezone: ${userTz}`,
           "Extract or propose a Google Calendar event from this email and user instruction.",
-          "Return valid ISO-8601 timestamps with timezone offset (use +05:30 if time is local IST or Z if unspecified).",
+          `Return valid ISO-8601 timestamps with the correct offset for ${userTz}.`,
           "Default duration to 30 minutes if not specified.",
           ...(resolvedInstruction ? [`User instruction: "${resolvedInstruction}"`] : []),
           "",
@@ -198,7 +219,7 @@ export async function POST(req: NextRequest) {
         ].join("\n"),
         {
           systemInstruction:
-            "Extract calendar event details accurately. Return valid JSON only.",
+            "Extract calendar event details accurately using the user's timezone. Return valid JSON only.",
         }
       );
 
@@ -213,7 +234,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         actionType: "create_event",
         headline: `Added to Calendar: ${eventPlan.summary || email.subject}`,
-        detail: `${eventPlan.start} → ${eventPlan.end}`,
+        detail: `${eventPlan.start} → ${eventPlan.end} (${userTz})`,
         meta: { eventId: created.id },
       });
     }

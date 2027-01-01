@@ -29,6 +29,7 @@ export interface GmailHelpers {
   searchEmails: (query: string, maxResults?: number) => Promise<EmailSummary[]>;
   listRecent: (maxResults?: number) => Promise<EmailSummary[]>;
   archiveEmail: (messageId: string) => Promise<void>;
+  unarchiveEmail: (messageId: string) => Promise<void>;
   labelEmail: (messageId: string, labelIds: string[]) => Promise<void>;
 }
 
@@ -168,6 +169,9 @@ export function createGmailHelpers(
       archiveEmail: async (messageId) => {
         console.log(`[DRY RUN] Would archive email ${messageId}`);
       },
+      unarchiveEmail: async (messageId) => {
+        console.log(`[DRY RUN] Would restore email ${messageId} to inbox`);
+      },
       labelEmail: async (messageId, labelIds) => {
         console.log(`[DRY RUN] Would label email ${messageId} with ${labelIds}`);
       },
@@ -294,6 +298,14 @@ export function createGmailHelpers(
         userId: "me",
         id: messageId,
         requestBody: { removeLabelIds: ["INBOX"] },
+      });
+    },
+
+    unarchiveEmail: async (messageId) => {
+      await gmail.users.messages.modify({
+        userId: "me",
+        id: messageId,
+        requestBody: { addLabelIds: ["INBOX"] },
       });
     },
 

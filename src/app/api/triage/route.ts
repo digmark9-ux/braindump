@@ -13,6 +13,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { createGmailHelpers } from "@/lib/connectors/gmail";
 import { generateJSON } from "@/lib/gemini";
+import { buildPreferenceInstruction, sanitizePreferences } from "@/lib/preferences";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -30,6 +31,7 @@ export type TriageCategory =
 
 export type TriageActionType =
   | "archive"
+  | "unarchive"
   | "draft_reply"
   | "create_event"
   | "log_sheet"
@@ -156,6 +158,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const scope = body.scope === "recent" ? "recent" : "unread";
     const maxResults = Math.min(Math.max(Number(body.maxResults) || 6, 1), 8);
+    const prefs = sanitizePreferences(body.preferences);
+    const prefBlock = buildPreferenceInstruction(prefs);
 
     const gmail = createGmailHelpers(session.accessToken, false);
     const summaries =
@@ -203,7 +207,7 @@ export async function POST(req: NextRequest) {
     try {
       const parsed = await generateJSON<GeminiTriageResult>(prompt, {
         systemInstruction:
-          "You are BrainDump's interactive inbox assistant. Be sharp, concise, and genuinely helpful. Return valid JSON only.",
+          `You are BrainDump's interactive inbox assistant. Be sharp, concise, and genuinely helpful. Return valid JSON only.\n\n${prefBlock}`,
       });
       if (Array.isArray(parsed?.items)) {
         for (const row of parsed.items) {

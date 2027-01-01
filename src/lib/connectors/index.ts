@@ -10,6 +10,7 @@ import { createSheetsHelpers, SheetsHelpers } from "./sheets";
 import { createCalendarHelpers, CalendarHelpers } from "./calendar";
 import { createAIHelpers, AIHelpers } from "./ai";
 import { TraceCollector } from "./trace";
+import type { UserPreferences } from "../preferences";
 
 export interface AutomationContext {
   accessToken: string;
@@ -34,12 +35,13 @@ export function buildContext(
   accessToken: string,
   params: Record<string, string>,
   dryRun: boolean = false,
-  trace?: TraceCollector
+  trace?: TraceCollector,
+  preferences?: Partial<UserPreferences>
 ): AutomationContext {
   const gmail = createGmailHelpers(accessToken, dryRun);
   const sheets = createSheetsHelpers(accessToken, dryRun);
   const calendar = createCalendarHelpers(accessToken, dryRun);
-  const ai = createAIHelpers(dryRun);
+  const ai = createAIHelpers(dryRun, preferences);
 
   return {
     accessToken,

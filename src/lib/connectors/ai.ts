@@ -8,6 +8,7 @@
  */
 
 import { generate, generateJSON } from "../gemini";
+import { buildPreferenceInstruction, type UserPreferences } from "../preferences";
 import type { EmailSummary } from "./gmail";
 
 export const MAX_AI_CALLS_PER_RUN = 8;
@@ -20,8 +21,12 @@ export interface AIHelpers {
   extractJSON: <T = unknown>(text: string, instruction: string) => Promise<T>;
 }
 
-export function createAIHelpers(dryRun: boolean = false): AIHelpers {
+export function createAIHelpers(
+  dryRun: boolean = false,
+  preferences?: Partial<UserPreferences>
+): AIHelpers {
   let callCount = 0;
+  const prefBlock = preferences ? buildPreferenceInstruction(preferences) : "";
 
   const consumeCall = () => {
     callCount += 1;
@@ -41,10 +46,12 @@ export function createAIHelpers(dryRun: boolean = false): AIHelpers {
         return `[Dry run AI summary] Generated preview response for prompt (${String(prompt ?? "").length} chars).`;
       }
 
+      const base =
+        systemInstruction ??
+        "You are a concise, helpful assistant running inside a BrainDump automation. Return clear, ready-to-use output with no preamble.";
+
       return generate(String(prompt), {
-        systemInstruction:
-          systemInstruction ??
-          "You are a concise, helpful assistant running inside a BrainDump automation. Return clear, ready-to-use output with no preamble.",
+        systemInstruction: prefBlock ? `${base}\n\n${prefBlock}` : base,
       });
     },
 
@@ -52,12 +59,13 @@ export function createAIHelpers(dryRun: boolean = false): AIHelpers {
       consumeCall();
       if (dryRun) {
         console.log(`[DRY RUN] Would generate reply to "${email.subject}" from ${email.from}`);
-        return `Hi,\n\nThanks for your email regarding "${email.subject}". I've received it and will follow up shortly.\n\nBest`;
+        const signOff = preferences?.signOff ? `\n\n${preferences.signOff}` : "\n\nBest";
+        return `Hi,\n\nThanks for your email regarding "${email.subject}". I've received it and will follow up shortly.${signOff}`;
       }
 
       const content = email.body?.trim() || email.snippet || "";
       const prompt = [
-        "Write a concise, natural email reply to this message:",
+        "Write a natural email reply to this message:",
         "",
         `From: ${email.from}`,
         `Subject: ${email.subject}`,
@@ -67,9 +75,10 @@ export function createAIHelpers(dryRun: boolean = false): AIHelpers {
         "Return only the reply body. Do not include a subject line, headers, or explanation.",
       ].join("\n");
 
+      const base =
+        "You write natural, well-calibrated email replies. Return only the reply body.";
       return generate(prompt, {
-        systemInstruction:
-          "You write concise, natural, professional email replies. Return only the reply body.",
+        systemInstruction: prefBlock ? `${base}\n\n${prefBlock}` : base,
       });
     },
 

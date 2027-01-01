@@ -17,6 +17,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { generate, generateJSON } from "@/lib/gemini";
 import { createAutomationToken } from "@/lib/automation-token";
+import { buildPreferenceInstruction, sanitizePreferences } from "@/lib/preferences";
 import {
   BlueprintResponse,
   BLUEPRINT_SYSTEM_PROMPT,
@@ -40,8 +41,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
-    const { input, clarificationAnswer, previousBlueprint, refinement, preferredMode } =
-      await req.json();
+    const {
+      input,
+      clarificationAnswer,
+      previousBlueprint,
+      refinement,
+      preferredMode,
+      preferences,
+    } = await req.json();
+    const prefBlock = buildPreferenceInstruction(sanitizePreferences(preferences));
     const validPreferredMode: ExecutionMode | undefined =
       preferredMode === "task" || preferredMode === "automation"
         ? preferredMode
@@ -74,7 +82,7 @@ export async function POST(req: NextRequest) {
       trimmedInput || `${previousBlueprint?.title ?? "Workflow"} — ${trimmedRefinement}`;
 
     const blueprintResponse = await generateJSON<BlueprintResponse>(fullPrompt, {
-      systemInstruction: BLUEPRINT_SYSTEM_PROMPT,
+      systemInstruction: `${BLUEPRINT_SYSTEM_PROMPT}\n\n## User Context\n${prefBlock}`,
     });
 
     // 3. If it's a clarification question, return it

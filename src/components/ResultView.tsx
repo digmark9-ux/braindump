@@ -23,6 +23,8 @@ interface ResultViewProps {
   };
   onApprove: () => void;
   onFixWithAI: () => void;
+  onPromoteToAutomation?: () => void;
+  onFeedback?: (rating: "up" | "down", note?: string) => void;
   onEdit: () => void;
   onReset: () => void;
 }
@@ -381,6 +383,8 @@ export default function ResultView({
   runResult,
   onApprove,
   onFixWithAI,
+  onPromoteToAutomation,
+  onFeedback,
   onEdit,
   onReset,
 }: ResultViewProps) {
@@ -388,9 +392,15 @@ export default function ResultView({
   const trace = runResult.trace ?? [];
   const [visibleSteps, setVisibleSteps] = useState(0);
   const [showRawJson, setShowRawJson] = useState(false);
+  const [rating, setRating] = useState<"up" | "down" | null>(null);
+  const [feedbackNote, setFeedbackNote] = useState("");
+  const [feedbackSent, setFeedbackSent] = useState(false);
 
   // Sequentially replay the genuine execution trace steps for visual clarity
   useEffect(() => {
+    setRating(null);
+    setFeedbackNote("");
+    setFeedbackSent(false);
     if (trace.length === 0) {
       setVisibleSteps(0);
       return;
@@ -408,6 +418,14 @@ export default function ResultView({
     }, 220);
     return () => window.clearInterval(timer);
   }, [trace.length, runResult]);
+
+  const sendFeedback = (nextRating: "up" | "down", note?: string) => {
+    setRating(nextRating);
+    if (nextRating === "up" || note) {
+      setFeedbackSent(true);
+      onFeedback?.(nextRating, note);
+    }
+  };
 
   return (
     <>
@@ -495,6 +513,64 @@ export default function ResultView({
         {trace.length === 0 && runResult.durationMs !== undefined && (
           <p className="hint-text">Completed in {runResult.durationMs}ms</p>
         )}
+
+        {/* Tester feedback bar */}
+        {onFeedback && (
+          <div className="feedback-bar">
+            {feedbackSent ? (
+              <span className="hint-text" style={{ marginTop: 0, color: "#86efac" }}>
+                ✓ Thanks — feedback recorded so BrainDump can improve.
+              </span>
+            ) : (
+              <>
+                <span className="hint-text" style={{ marginTop: 0 }}>
+                  How did this turn out?
+                </span>
+                <div style={{ display: "inline-flex", gap: "0.35rem" }}>
+                  <button
+                    type="button"
+                    className={`thumb-btn ${rating === "up" ? "active-up" : ""}`}
+                    onClick={() => sendFeedback("up")}
+                    aria-label="Thumbs up"
+                  >
+                    👍
+                  </button>
+                  <button
+                    type="button"
+                    className={`thumb-btn ${rating === "down" ? "active-down" : ""}`}
+                    onClick={() => setRating("down")}
+                    aria-label="Thumbs down"
+                  >
+                    👎
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {rating === "down" && !feedbackSent && onFeedback && (
+          <div className="refine-row" style={{ marginTop: "0.55rem" }}>
+            <input
+              type="text"
+              placeholder="What went wrong or could be better?"
+              value={feedbackNote}
+              onChange={(e) => setFeedbackNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && feedbackNote.trim()) {
+                  sendFeedback("down", feedbackNote.trim());
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => sendFeedback("down", feedbackNote.trim() || "Needs improvement")}
+            >
+              Send
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="submit-row">
@@ -507,6 +583,11 @@ export default function ResultView({
         {!isSuccess && (
           <button className="btn btn-primary" onClick={onFixWithAI}>
             ✨ Fix with AI
+          </button>
+        )}
+        {mode === "task" && isSuccess && !runResult.dryRun && onPromoteToAutomation && (
+          <button className="btn btn-outline" onClick={onPromoteToAutomation}>
+            🔁 Turn into Automation
           </button>
         )}
         {runResult.dryRun && isSuccess && (

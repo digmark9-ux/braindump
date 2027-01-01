@@ -17,6 +17,13 @@ import {
 import type { TraceStep } from "@/lib/connectors/trace";
 import ResultView from "@/components/ResultView";
 import InteractiveInbox from "@/components/InteractiveInbox";
+import {
+  DEFAULT_USER_PREFERENCES,
+  sanitizePreferences,
+  type NewsletterHabit,
+  type ReplyTone,
+  type UserPreferences,
+} from "@/lib/preferences";
 
 export default function Home() {
   return (
@@ -247,6 +254,7 @@ function App() {
 
 function MainApp({ session }: { session: any }) {
   const storageKey = `${STORAGE_KEY_PREFIX}${session.userId || session.user?.email || "default"}`;
+  const prefsKey = `braindump_prefs_v1_${session.userId || session.user?.email || "default"}`;
 
   const [tab, setTab] = useState<ActiveTab>("build");
   const [state, setState] = useState<AppState>({ phase: "input" });
@@ -264,7 +272,81 @@ function MainApp({ session }: { session: any }) {
   const [category, setCategory] = useState<TemplateCategory>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [isListening, setIsListening] = useState(false);
+  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
+  const [showPrefs, setShowPrefs] = useState(false);
   const recognitionRef = useRef<any>(null);
+
+  // Hydrate per-user preferences + real browser timezone
+  useEffect(() => {
+    const detectedTz =
+      typeof Intl !== "undefined"
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+        : "UTC";
+    try {
+      const raw = localStorage.getItem(prefsKey);
+      if (raw) {
+        const parsed = sanitizePreferences(JSON.parse(raw));
+        setPreferences({
+          ...parsed,
+          timezone: parsed.timezone && parsed.timezone !== "UTC" ? parsed.timezone : detectedTz,
+        });
+        return;
+      }
+    } catch {
+      // ignore corrupted preferences
+    }
+    setPreferences({ ...DEFAULT_USER_PREFERENCES, timezone: detectedTz });
+  }, [prefsKey]);
+
+  const updatePreferences = useCallback(
+    (next: UserPreferences) => {
+      const clean = sanitizePreferences(next);
+      setPreferences(clean);
+      try {
+        localStorage.setItem(prefsKey, JSON.stringify(clean));
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [prefsKey]
+  );
+
+  const handleLearnHabit = useCallback(
+    (note: string) => {
+      setPreferences((prev) => {
+        if (prev.learnedNotes.includes(note)) return prev;
+        const next = {
+          ...prev,
+          learnedNotes: [note, ...prev.learnedNotes].slice(0, 6),
+        };
+        try {
+          localStorage.setItem(prefsKey, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    [prefsKey]
+  );
+
+  const sendFeedback = useCallback(
+    (payload: {
+      kind: string;
+      rating: "up" | "down";
+      mode?: ExecutionMode;
+      title: string;
+      note?: string;
+      prompt?: string;
+    }) => {
+      fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    },
+    []
+  );
 
   const persistLocal = useCallback(
     (list: SavedAutomation[]) => {
@@ -459,6 +541,7 @@ function MainApp({ session }: { session: any }) {
           input: promptInput,
           clarificationAnswer,
           preferredMode: modeToSend,
+          preferences,
         }),
       });
 
@@ -495,11 +578,11 @@ function MainApp({ session }: { session: any }) {
     }
   };
 
-  const handleRefine = async (refinement: string) => {
-    if (state.phase !== "preview" || !refinement.trim()) return;
-    const previous = state.automation;
+  const handleRefine = async (refinement: string, baseAutomation?: AutomationPayload) => {
+    const previous = baseAutomation ?? (state.phase === "preview" ? state.automation : undefined);
+    if (!previous || !refinement.trim()) return;
     setErrorMessage(null);
-    setLoadingMessage("Updating your automation...");
+    setLoadingMessage("Updating your workflow...");
     setState({ phase: "loading" });
 
     try {
@@ -509,6 +592,7 @@ function MainApp({ session }: { session: any }) {
         body: JSON.stringify({
           previousBlueprint: previous.blueprint,
           refinement: refinement.trim(),
+          preferences,
         }),
       });
 
@@ -536,7 +620,7 @@ function MainApp({ session }: { session: any }) {
       setState({ phase: "preview", automation: data.automation });
     } catch (error) {
       setErrorMessage({
-        title: "Network error updating automation.",
+        title: "Network error updating workflow.",
         details: error instanceof Error ? error.message : String(error),
       });
       setState({ phase: "preview", automation: previous });
@@ -557,6 +641,7 @@ function MainApp({ session }: { session: any }) {
           automationToken: automation.token,
           dryRun,
           params,
+          preferences,
         }),
       });
 
@@ -685,6 +770,15 @@ function MainApp({ session }: { session: any }) {
         </div>
 
         <div className="user-pill">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setShowPrefs(true)}
+            title={`Memory & preferences (${preferences.timezone})`}
+            aria-label="Memory and preferences"
+          >
+            ⚙
+          </button>
           {session.user?.image && (
             <img
               src={session.user.image}
@@ -741,7 +835,11 @@ function MainApp({ session }: { session: any }) {
 
       {/* Tab: Interactive Inbox */}
       {tab === "inbox" ? (
-        <InteractiveInbox />
+        <InteractiveInbox
+          preferences={preferences}
+          onLearnHabit={handleLearnHabit}
+          onFeedback={sendFeedback}
+        />
       ) : tab === "automations" ? (
         <div className="section-block">
           <div className="section-head">
@@ -1096,6 +1194,21 @@ function MainApp({ session }: { session: any }) {
               runResult={state.runResult}
               onApprove={() => executeRun(state.automation, false)}
               onFixWithAI={handleFixWithAI}
+              onPromoteToAutomation={() =>
+                handleRefine(
+                  "Convert this one-time task into a recurring automation running every morning at 8am",
+                  state.automation
+                )
+              }
+              onFeedback={(rating, note) =>
+                sendFeedback({
+                  kind: "workflow_result",
+                  rating,
+                  mode: getItemMode(state.automation),
+                  title: state.automation.title,
+                  note,
+                })
+              }
               onEdit={() =>
                 setState({ phase: "preview", automation: state.automation })
               }
@@ -1104,6 +1217,148 @@ function MainApp({ session }: { session: any }) {
           )}
         </>
       )}
+
+      {showPrefs && (
+        <PreferencesModal
+          preferences={preferences}
+          onSave={(next) => {
+            updatePreferences(next);
+            setShowPrefs(false);
+          }}
+          onReset={() => {
+            const tz =
+              typeof Intl !== "undefined"
+                ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+                : "UTC";
+            updatePreferences({ ...DEFAULT_USER_PREFERENCES, timezone: tz });
+          }}
+          onClose={() => setShowPrefs(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+// ─── User Memory & Preferences Modal ──────────────────────────
+
+function PreferencesModal({
+  preferences,
+  onSave,
+  onReset,
+  onClose,
+}: {
+  preferences: UserPreferences;
+  onSave: (next: UserPreferences) => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<UserPreferences>(preferences);
+
+  return (
+    <div className="prefs-backdrop" onClick={onClose}>
+      <div className="prefs-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="card-header" style={{ marginBottom: 0 }}>
+          <span className="card-title">Memory &amp; Preferences</span>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+            ✕
+          </button>
+        </div>
+        <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
+          BrainDump uses these preferences to tailor every reply, summary, calendar event, and inbox question.
+        </p>
+
+        <div className="prefs-field">
+          <label htmlFor="pref-tone">Reply tone</label>
+          <select
+            id="pref-tone"
+            value={draft.replyTone}
+            onChange={(e) =>
+              setDraft((prev) => ({ ...prev, replyTone: e.target.value as ReplyTone }))
+            }
+          >
+            <option value="concise">Concise (default)</option>
+            <option value="friendly">Friendly &amp; warm</option>
+            <option value="formal">Formal &amp; executive</option>
+            <option value="casual">Casual &amp; brief</option>
+          </select>
+        </div>
+
+        <div className="prefs-field">
+          <label htmlFor="pref-signoff">Email sign-off (optional)</label>
+          <input
+            id="pref-signoff"
+            type="text"
+            placeholder="e.g. Best, Alex"
+            value={draft.signOff}
+            onChange={(e) => setDraft((prev) => ({ ...prev, signOff: e.target.value }))}
+          />
+        </div>
+
+        <div className="prefs-field">
+          <label htmlFor="pref-newsletter">Newsletter default</label>
+          <select
+            id="pref-newsletter"
+            value={draft.newsletterDefault}
+            onChange={(e) =>
+              setDraft((prev) => ({
+                ...prev,
+                newsletterDefault: e.target.value as NewsletterHabit,
+              }))
+            }
+          >
+            <option value="ask">Ask me every time</option>
+            <option value="summarize">Always pull key takeaways first</option>
+            <option value="archive">Lean toward archiving</option>
+          </select>
+        </div>
+
+        <div className="prefs-field">
+          <label htmlFor="pref-tz">Timezone (auto-detected)</label>
+          <input
+            id="pref-tz"
+            type="text"
+            value={draft.timezone}
+            onChange={(e) => setDraft((prev) => ({ ...prev, timezone: e.target.value }))}
+          />
+        </div>
+
+        <div className="prefs-field">
+          <label htmlFor="pref-notes">Custom instructions</label>
+          <textarea
+            id="pref-notes"
+            placeholder="e.g. Keep summaries to 3 bullets max. Skip automated promos."
+            value={draft.customNotes}
+            onChange={(e) => setDraft((prev) => ({ ...prev, customNotes: e.target.value }))}
+          />
+        </div>
+
+        {draft.learnedNotes.length > 0 && (
+          <div className="prefs-field">
+            <label>Observed habits</label>
+            <div className="learned-pills">
+              {draft.learnedNotes.map((note) => (
+                <span key={note} className="badge badge-muted">
+                  {note}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="submit-row" style={{ marginTop: "0.25rem", justifyContent: "space-between" }}>
+          <button type="button" className="btn btn-danger btn-sm" onClick={onReset}>
+            Reset memory
+          </button>
+          <div style={{ display: "inline-flex", gap: "0.5rem" }}>
+            <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => onSave(draft)}>
+              Save preferences
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
