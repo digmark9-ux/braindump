@@ -6,7 +6,6 @@
  * One page. One flow.
  * Type a sentence → see a preview → approve → run.
  */
-export const dynamic = 'force-dynamic';
 import { useState } from "react";
 import { useSession, signIn, signOut, SessionProvider } from "next-auth/react";
 
@@ -72,6 +71,16 @@ function App() {
 
 // ─── Types ────────────────────────────────────────────────────
 
+interface AutomationPayload {
+  id: string;
+  token?: string;
+  persisted?: boolean;
+  title: string;
+  description: string;
+  blueprint: any;
+  code: string;
+}
+
 type AppState =
   | { phase: "input" }
   | { phase: "loading" }
@@ -83,31 +92,42 @@ type AppState =
     }
   | {
       phase: "preview";
-      automation: {
-        id: string;
-        title: string;
-        description: string;
-        blueprint: any;
-        code: string;
-      };
+      automation: AutomationPayload;
     }
   | {
       phase: "running";
-      automation: any;
+      automation: AutomationPayload;
     }
   | {
       phase: "result";
-      automation: any;
+      automation: AutomationPayload;
       runResult: any;
     };
+
+function extractPlaceholders(blueprint: any): string[] {
+  const found = new Set<string>();
+  const text = JSON.stringify(blueprint ?? {});
+  const matches = text.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}/g);
+  for (const match of matches) {
+    found.add(match[1]);
+  }
+  return Array.from(found);
+}
 
 // ─── Main App Component ───────────────────────────────────────
 
 function MainApp({ session }: { session: any }) {
   const [state, setState] = useState<AppState>({ phase: "input" });
   const [input, setInput] = useState("");
+  const [errorMessage, setErrorMessage] = useState<{
+    title: string;
+    details?: string;
+  } | null>(null);
+  const [params, setParams] = useState<Record<string, string>>({});
 
   const handleSubmit = async (userInput: string, clarificationAnswer?: string) => {
+    const promptInput = clarificationAnswer ? userInput : input;
+    setErrorMessage(null);
     setState({ phase: "loading" });
 
     try {
@@ -115,15 +135,18 @@ function MainApp({ session }: { session: any }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          input: clarificationAnswer ? userInput : input,
+          input: promptInput,
           clarificationAnswer,
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        alert(data.error || "Something went wrong");
+        setErrorMessage({
+          title: data.error || `Request failed (${res.status})`,
+          details: data.details,
+        });
         setState({ phase: "input" });
         return;
       }
@@ -133,20 +156,25 @@ function MainApp({ session }: { session: any }) {
           phase: "clarification",
           question: data.question,
           options: data.options,
-          originalInput: input,
+          originalInput: promptInput,
         });
         return;
       }
 
+      setParams({});
       setState({ phase: "preview", automation: data.automation });
     } catch (error) {
-      alert("Network error. Please try again.");
+      setErrorMessage({
+        title: "Network error. Please try again.",
+        details: error instanceof Error ? error.message : String(error),
+      });
       setState({ phase: "input" });
     }
   };
 
   const handleDryRun = async () => {
     if (state.phase !== "preview") return;
+    setErrorMessage(null);
     setState({ phase: "running", automation: state.automation });
 
     try {
@@ -155,24 +183,39 @@ function MainApp({ session }: { session: any }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           automationId: state.automation.id,
+          automationToken: state.automation.token,
           dryRun: true,
+          params,
         }),
       });
 
-      const result = await res.json();
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMessage({
+          title: result.error || `Dry run failed (${res.status})`,
+          details: result.details,
+        });
+        setState({ phase: "preview", automation: state.automation });
+        return;
+      }
+
       setState({
         phase: "result",
         automation: state.automation,
         runResult: { ...result, dryRun: true },
       });
     } catch (error) {
-      alert("Run failed. Please try again.");
+      setErrorMessage({
+        title: "Run failed. Please try again.",
+        details: error instanceof Error ? error.message : String(error),
+      });
       setState({ phase: "preview", automation: state.automation });
     }
   };
 
   const handleApprove = async () => {
     if (state.phase !== "result") return;
+    setErrorMessage(null);
     setState({ phase: "running", automation: state.automation });
 
     try {
@@ -181,24 +224,48 @@ function MainApp({ session }: { session: any }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           automationId: state.automation.id,
+          automationToken: state.automation.token,
           dryRun: false,
+          params,
         }),
       });
 
-      const result = await res.json();
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMessage({
+          title: result.error || `Live run failed (${res.status})`,
+          details: result.details,
+        });
+        setState({
+          phase: "result",
+          automation: state.automation,
+          runResult: state.runResult,
+        });
+        return;
+      }
+
       setState({
         phase: "result",
         automation: state.automation,
         runResult: { ...result, dryRun: false },
       });
     } catch (error) {
-      alert("Run failed. Please try again.");
-      setState({ phase: "result", automation: state.automation, runResult: state.runResult });
+      setErrorMessage({
+        title: "Run failed. Please try again.",
+        details: error instanceof Error ? error.message : String(error),
+      });
+      setState({
+        phase: "result",
+        automation: state.automation,
+        runResult: state.runResult,
+      });
     }
   };
 
   const handleReset = () => {
     setInput("");
+    setParams({});
+    setErrorMessage(null);
     setState({ phase: "input" });
   };
 
@@ -227,6 +294,57 @@ function MainApp({ session }: { session: any }) {
         )}
       </div>
 
+      {/* Session expired warning */}
+      {session.error === "RefreshAccessTokenError" && (
+        <div
+          className="result result-error"
+          style={{ marginBottom: "1rem", marginTop: 0 }}
+        >
+          <p className="result-message">
+            Your Google session expired.{" "}
+            <button
+              onClick={() => signIn("google")}
+              style={{
+                background: "none",
+                border: "none",
+                color: "inherit",
+                textDecoration: "underline",
+                cursor: "pointer",
+                fontWeight: 600,
+              }}
+            >
+              Sign in again
+            </button>{" "}
+            to keep running automations.
+          </p>
+        </div>
+      )}
+
+      {/* Inline API error banner */}
+      {errorMessage && (
+        <div
+          className="result result-error"
+          style={{ marginBottom: "1rem", marginTop: 0 }}
+        >
+          <p className="result-message" style={{ fontWeight: 600 }}>
+            {errorMessage.title}
+          </p>
+          {errorMessage.details && (
+            <p
+              style={{
+                fontSize: "0.8rem",
+                marginTop: "0.35rem",
+                color: "var(--text-muted)",
+                fontFamily: "var(--font-mono)",
+                wordBreak: "break-word",
+              }}
+            >
+              {errorMessage.details}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Phase: Input */}
       {state.phase === "input" && (
         <div className="input-section">
@@ -236,7 +354,7 @@ function MainApp({ session }: { session: any }) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && input.trim()) {
                 handleSubmit(input);
               }
             }}
@@ -274,6 +392,10 @@ function MainApp({ session }: { session: any }) {
       {state.phase === "preview" && (
         <PreviewPhase
           automation={state.automation}
+          params={params}
+          onParamChange={(key, value) =>
+            setParams((prev) => ({ ...prev, [key]: value }))
+          }
           onDryRun={handleDryRun}
           onBack={handleReset}
         />
@@ -361,13 +483,19 @@ function ClarificationPhase({
 
 function PreviewPhase({
   automation,
+  params,
+  onParamChange,
   onDryRun,
   onBack,
 }: {
-  automation: { title: string; description: string; blueprint: any; code: string };
+  automation: AutomationPayload;
+  params: Record<string, string>;
+  onParamChange: (key: string, value: string) => void;
   onDryRun: () => void;
   onBack: () => void;
 }) {
+  const placeholders = extractPlaceholders(automation.blueprint);
+
   return (
     <>
       <div className="card">
@@ -402,13 +530,40 @@ function PreviewPhase({
             ))}
           </ul>
         </div>
+
+        {placeholders.length > 0 && (
+          <div style={{ marginTop: "1rem" }}>
+            <strong
+              style={{
+                display: "block",
+                fontSize: "0.85rem",
+                color: "var(--text-muted)",
+                marginBottom: "0.5rem",
+              }}
+            >
+              Parameters (required for live run):
+            </strong>
+            <div style={{ display: "grid", gap: "0.5rem" }}>
+              {placeholders.map((key) => (
+                <div key={key} className="clarification-input">
+                  <input
+                    type="text"
+                    placeholder={key}
+                    value={params[key] ?? ""}
+                    onChange={(e) => onParamChange(key, e.target.value)}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="card">
         <div className="card-header">
           <span className="card-title">Generated Code</span>
           <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-            TypeScript
+            JavaScript
           </span>
         </div>
         <pre className="code-block">
@@ -436,7 +591,7 @@ function ResultPhase({
   onApprove,
   onReset,
 }: {
-  automation: any;
+  automation: AutomationPayload;
   runResult: any;
   onApprove: () => void;
   onReset: () => void;
@@ -477,7 +632,7 @@ function ResultPhase({
           )}
         </div>
 
-        {runResult.durationMs && (
+        {runResult.durationMs !== undefined && (
           <p
             style={{
               fontSize: "0.75rem",

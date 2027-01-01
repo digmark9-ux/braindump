@@ -15,7 +15,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { generateJSON } from "@/lib/gemini";
+import { generate, generateJSON } from "@/lib/gemini";
+import { createAutomationToken } from "@/lib/automation-token";
 import {
   BlueprintResponse,
   BLUEPRINT_SYSTEM_PROMPT,
@@ -25,7 +26,9 @@ import {
   CODEGEN_SYSTEM_PROMPT,
   buildCodegenPrompt,
 } from "@/lib/prompts/codegen";
-import { generate } from "@/lib/gemini";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
@@ -51,11 +54,10 @@ export async function POST(req: NextRequest) {
 
     const blueprintResponse = await generateJSON<BlueprintResponse>(fullPrompt, {
       systemInstruction: BLUEPRINT_SYSTEM_PROMPT,
-      temperature: 0.3,
     });
 
     // 3. If it's a clarification question, return it
-    if (blueprintResponse.kind === "clarification") {
+    if (blueprintResponse?.kind === "clarification") {
       return NextResponse.json({
         kind: "clarification",
         question: blueprintResponse.question,
@@ -63,48 +65,97 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 4. We have a blueprint — generate the code
+    if (
+      blueprintResponse?.kind !== "blueprint" ||
+      !blueprintResponse.blueprint ||
+      !Array.isArray(blueprintResponse.blueprint.actions)
+    ) {
+      throw new Error("Gemini returned an unexpected blueprint format.");
+    }
+
+    // 4. We have a blueprint — generate the plain JS code
     const { blueprint } = blueprintResponse;
 
     const code = await generate(buildCodegenPrompt(blueprint), {
       systemInstruction: CODEGEN_SYSTEM_PROMPT,
-      temperature: 0.2,
     });
 
     // Clean up the code (remove markdown fences if the LLM added them)
     const cleanCode = code
-      .replace(/^```(?:typescript|ts|javascript|js)?\n?/, "")
-      .replace(/\n?```\s*$/, "")
+      .trim()
+      .replace(/^```(?:javascript|js|typescript|ts)?\s*\n?/i, "")
+      .replace(/\n?```\s*$/i, "")
       .trim();
 
-    // 5. Save to database
-    const automation = await prisma.automation.create({
-      data: {
-        userId: session.userId as string,
-        input,
-        blueprint: JSON.stringify(blueprint, null, 2),
-        code: cleanCode,
-        status: "draft",
-      },
-    });
+    if (!cleanCode) {
+      throw new Error("Gemini returned empty automation code.");
+    }
 
-    // 6. Return the result
+    // 5. Always issue a signed token so execution works even without a DB
+    const token = createAutomationToken(session.userId, cleanCode);
+
+    // 6. Persist to database if available (e.g. local SQLite or Postgres on Vercel)
+    let automationId: string | undefined;
+    let persisted = false;
+
+    if (process.env.DATABASE_URL) {
+      try {
+        // Ensure a User row exists because NextAuth uses JWT strategy without PrismaAdapter
+        await prisma.user.upsert({
+          where: { id: session.userId },
+          update: {
+            email: session.user?.email ?? undefined,
+            name: session.user?.name ?? undefined,
+            image: session.user?.image ?? undefined,
+          },
+          create: {
+            id: session.userId,
+            email: session.user?.email ?? null,
+            name: session.user?.name ?? null,
+            image: session.user?.image ?? null,
+          },
+        });
+
+        const automation = await prisma.automation.create({
+          data: {
+            userId: session.userId,
+            input,
+            blueprint: JSON.stringify(blueprint, null, 2),
+            code: cleanCode,
+            status: "draft",
+          },
+        });
+        automationId = automation.id;
+        persisted = true;
+      } catch (dbError) {
+        const dbMessage = dbError instanceof Error ? dbError.message : String(dbError);
+        console.warn(
+          "[automate] Database unavailable, continuing in stateless mode:",
+          dbMessage
+        );
+      }
+    }
+
+    // 7. Return the result
     return NextResponse.json({
       kind: "blueprint",
       automation: {
-        id: automation.id,
+        id: automationId ?? `temp-${Date.now()}`,
+        token,
+        persisted,
         title: blueprint.title,
         description: blueprint.description,
         blueprint,
         code: cleanCode,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
     console.error("Automate error:", error);
     return NextResponse.json(
       {
         error: "Something went wrong generating your automation.",
-        details: error.message,
+        details: message,
       },
       { status: 500 }
     );

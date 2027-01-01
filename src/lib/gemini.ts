@@ -5,8 +5,6 @@
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? "");
-
 // ─── Model selection ─────────────────────────────────────────
 // Try the primary model first, then a lighter fallback if it is unavailable.
 const MODEL_CHAIN = ["gemini-3.8-flash", "gemini-3.5-flash-lite"] as const;
@@ -15,12 +13,20 @@ const RETRY_DELAY_MS = 1_000;
 const REQUEST_TIMEOUT_MS = 20_000;
 
 export interface GenerationOptions {
-  /** Temperature 0-1. Lower = more deterministic (good for code gen). */
-  temperature?: number;
   /** System instruction prepended to the prompt. */
   systemInstruction?: string;
   /** Force the model to respond in JSON mode. */
   jsonMode?: boolean;
+  /** Retained for caller compatibility; Gemini 3.x ignores temperature. */
+  temperature?: number;
+}
+
+function getClient(): GoogleGenerativeAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is not configured in environment variables.");
+  }
+  return new GoogleGenerativeAI(apiKey);
 }
 
 function getErrorStatus(error: unknown): number | undefined {
@@ -53,12 +59,12 @@ async function generateWithModel(
   prompt: string,
   options: GenerationOptions
 ): Promise<string> {
+  const genAI = getClient();
   const model = genAI.getGenerativeModel(
     {
       model: modelName,
       systemInstruction: options.systemInstruction,
       generationConfig: {
-        temperature: options.temperature ?? 0.4,
         ...(options.jsonMode && { responseMimeType: "application/json" }),
       },
     },
@@ -100,10 +106,11 @@ export async function generate(
 
         const switchingModels = attempt === MAX_ATTEMPTS_PER_MODEL;
         const delay = attempt * RETRY_DELAY_MS;
+        const message = error instanceof Error ? error.message : String(error);
 
         console.warn(
           `[gemini] ${modelName} attempt ${attempt} failed ` +
-            `(status: ${getErrorStatus(error) ?? "network"}). ` +
+            `(status: ${getErrorStatus(error) ?? "network"}): ${message}. ` +
             (switchingModels
               ? "Trying fallback model."
               : `Retrying in ${delay}ms.`)
@@ -117,6 +124,20 @@ export async function generate(
   throw lastError ?? new Error("Gemini generation failed");
 }
 
+function extractJSON(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) {
+    return fenced[1].trim();
+  }
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+
 /**
  * Generate JSON from a prompt using Gemini (structured output).
  */
@@ -125,5 +146,11 @@ export async function generateJSON<T = unknown>(
   options: Omit<GenerationOptions, "jsonMode"> = {}
 ): Promise<T> {
   const raw = await generate(prompt, { ...options, jsonMode: true });
-  return JSON.parse(raw) as T;
+  try {
+    return JSON.parse(extractJSON(raw)) as T;
+  } catch {
+    throw new Error(
+      `Gemini returned invalid JSON: ${raw.slice(0, 200)}${raw.length > 200 ? "..." : ""}`
+    );
+  }
 }

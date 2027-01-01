@@ -9,6 +9,7 @@ import { google } from "googleapis";
 
 export interface GmailHelpers {
   sendEmail: (to: string, subject: string, body: string) => Promise<{ id: string }>;
+  createDraft: (to: string, subject: string, body: string) => Promise<{ id: string }>;
   searchEmails: (query: string, maxResults?: number) => Promise<EmailSummary[]>;
   listRecent: (maxResults?: number) => Promise<EmailSummary[]>;
   archiveEmail: (messageId: string) => Promise<void>;
@@ -64,6 +65,10 @@ export function createGmailHelpers(
         console.log(`[DRY RUN] Would send email to ${to}: "${subject}"`);
         return { id: "dry-run-msg-id" };
       },
+      createDraft: async (to, subject, body) => {
+        console.log(`[DRY RUN] Would create draft to ${to}: "${subject}"`);
+        return { id: "dry-run-draft-id" };
+      },
       searchEmails: async (query, maxResults = 10) => {
         console.log(`[DRY RUN] Would search emails with query: "${query}"`);
         return sampleEmails.slice(0, maxResults);
@@ -81,19 +86,30 @@ export function createGmailHelpers(
     };
   }
 
+  const encodeRawEmail = (to: string, subject: string, body: string) =>
+    Buffer.from(
+      `To: ${to}\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}`
+    )
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+
   return {
     sendEmail: async (to, subject, body) => {
-      const encodedMessage = Buffer.from(
-        `To: ${to}\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}`
-      )
-        .toString("base64")
-        .replace(/\+/g, "-")
-        .replace(/\//g, "_")
-        .replace(/=+$/, "");
-
       const res = await gmail.users.messages.send({
         userId: "me",
-        requestBody: { raw: encodedMessage },
+        requestBody: { raw: encodeRawEmail(to, subject, body) },
+      });
+      return { id: res.data.id! };
+    },
+
+    createDraft: async (to, subject, body) => {
+      const res = await gmail.users.drafts.create({
+        userId: "me",
+        requestBody: {
+          message: { raw: encodeRawEmail(to, subject, body) },
+        },
       });
       return { id: res.data.id! };
     },

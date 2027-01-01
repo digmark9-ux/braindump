@@ -30,12 +30,21 @@ export async function executeScript(
   options: ExecutionOptions = {}
 ): Promise<AutomationResult> {
   const timeoutMs = options.timeoutMs ?? 30_000;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
   try {
+    // Clean up markdown fences or accidental export keywords from LLM output
+    const sanitizedCode = code
+      .trim()
+      .replace(/^```(?:javascript|js|typescript|ts)?\s*\n?/i, "")
+      .replace(/\n?```\s*$/i, "")
+      .replace(/^\s*export\s+(?:default\s+)?(?=async\s+function\s+runAutomation|function\s+runAutomation)/gm, "")
+      .trim();
+
     // Wrap the generated code in a module that exports runAutomation
     const wrappedCode = `
-      ${code}
-      
+      ${sanitizedCode}
+
       // Export the function if it exists
       if (typeof runAutomation === 'function') {
         module.exports = { runAutomation };
@@ -47,17 +56,34 @@ export async function executeScript(
     // Create a sandboxed module using Node's VM
     const vm = await import("vm");
     const sandbox = {
-      module: { exports: {} as any },
+      module: { exports: {} as { runAutomation?: (ctx: AutomationContext) => Promise<AutomationResult> } },
       console: {
-        log: (...args: any[]) => console.log("[script]", ...args),
-        error: (...args: any[]) => console.error("[script]", ...args),
+        log: (...args: unknown[]) => console.log("[script]", ...args),
+        error: (...args: unknown[]) => console.error("[script]", ...args),
+        warn: (...args: unknown[]) => console.warn("[script]", ...args),
       },
-      // Deliberately NO access to: require, process, fs, net, child_process
+      // Safe standard built-ins (no require, process, fs, net, child_process)
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      Error,
+      Map,
+      Set,
+      URL,
+      URLSearchParams,
+      Intl,
     };
 
     const script = new vm.Script(wrappedCode);
     const vmContext = vm.createContext(sandbox);
-    script.runInContext(vmContext);
+    script.runInContext(vmContext, { timeout: 5_000 });
 
     const { runAutomation } = sandbox.module.exports;
 
@@ -65,22 +91,35 @@ export async function executeScript(
       throw new Error("Script did not export runAutomation function");
     }
 
-    // Run with timeout
+    // Run with timeout and clean up the timer afterward
     const result = await Promise.race([
       runAutomation(context),
-      new Promise<never>((_, reject) =>
-        setTimeout(
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(
           () => reject(new Error(`Script timed out after ${timeoutMs}ms`)),
           timeoutMs
-        )
-      ),
+        );
+      }),
     ]);
 
+    if (!result || typeof result !== "object" || typeof result.success !== "boolean") {
+      return {
+        success: true,
+        message: "Automation completed.",
+        data: result,
+      };
+    }
+
     return result as AutomationResult;
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
     return {
       success: false,
-      message: `Execution error: ${error.message}`,
+      message: `Execution error: ${message}`,
     };
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
   }
 }
