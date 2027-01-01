@@ -14,7 +14,15 @@ interface ActionOutcome {
   actionType: TriageActionType;
   headline: string;
   detail?: string;
-  meta?: { url?: string; draftId?: string; eventId?: string; to?: string; subject?: string };
+  meta?: {
+    url?: string;
+    draftId?: string;
+    eventId?: string;
+    to?: string;
+    subject?: string;
+    label?: string;
+    tasks?: Array<{ task: string; owner?: string; due?: string; priority?: string }>;
+  };
 }
 
 interface ItemUIState {
@@ -173,12 +181,15 @@ export default function InteractiveInbox({
         onLearnHabit?.("Prefers logging invoices to Google Sheets");
       }
 
+      const undoActions = new Set(["unarchive", "untrash", "mark_unread", "unstar"]);
       setUiMap((prev) => ({
         ...prev,
         [item.id]: {
           ...prev[item.id],
           busy: false,
-          outcome: data.actionType === "unarchive" ? undefined : (data as ActionOutcome),
+          outcome: undoActions.has(data.actionType)
+            ? undefined
+            : (data as ActionOutcome),
           customInput: "",
         },
       }));
@@ -377,12 +388,24 @@ export default function InteractiveInbox({
                       >
                         <span style={{ fontWeight: 600 }}>✓ {ui.outcome.headline}</span>
                         <div style={{ display: "inline-flex", gap: "0.35rem", alignItems: "center" }}>
-                          {ui.outcome.actionType === "archive" && (
+                          {(ui.outcome.actionType === "archive" ||
+                            ui.outcome.actionType === "trash" ||
+                            ui.outcome.actionType === "mark_read" ||
+                            ui.outcome.actionType === "star") && (
                             <button
                               type="button"
                               className="btn btn-outline btn-sm"
                               disabled={ui.busy}
-                              onClick={() => runAction(item, "unarchive")}
+                              onClick={() => {
+                                const undoMap: Record<string, TriageActionType> = {
+                                  archive: "unarchive",
+                                  trash: "untrash",
+                                  mark_read: "mark_unread",
+                                  star: "unstar",
+                                };
+                                const undoType = undoMap[ui.outcome!.actionType];
+                                if (undoType) runAction(item, undoType);
+                              }}
                             >
                               Undo
                             </button>
@@ -437,6 +460,21 @@ export default function InteractiveInbox({
                       {ui.outcome.detail && (
                         <p className="triage-outcome-detail">{ui.outcome.detail}</p>
                       )}
+                      {Array.isArray(ui.outcome.meta?.tasks) && ui.outcome.meta.tasks.length > 0 && (
+                        <ul className="triage-bullets" style={{ marginTop: "0.45rem" }}>
+                          {ui.outcome.meta.tasks.map((t, ti) => (
+                            <li key={ti}>
+                              <strong>{t.task}</strong>
+                              {(t.owner || t.due) && (
+                                <span style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>
+                                  {" "}
+                                  — {[t.owner, t.due].filter(Boolean).join(" · ")}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                       {ui.outcome.meta?.url && (
                         <a
                           href={ui.outcome.meta.url}
@@ -466,12 +504,30 @@ export default function InteractiveInbox({
                         key={act.id}
                         type="button"
                         disabled={ui.busy}
-                        className={`btn btn-sm ${idx === 0 && !isDone ? "btn-primary" : "btn-outline"}`}
+                        className={`btn btn-sm ${
+                          act.type === "trash"
+                            ? "btn-danger"
+                            : idx === 0 && !isDone
+                            ? "btn-primary"
+                            : "btn-outline"
+                        }`}
                         onClick={() => runAction(item, act.type, act.instruction)}
                       >
-                        {act.label}
+                        {act.type === "trash" ? `🗑 ${act.label}` : act.label}
                       </button>
                     ))}
+                    {!item.suggestedActions.some((a) => a.type === "trash") && (
+                      <button
+                        type="button"
+                        disabled={ui.busy}
+                        className="btn btn-danger btn-sm"
+                        style={{ marginLeft: "auto" }}
+                        title="Move to Gmail Trash (recoverable for 30 days)"
+                        onClick={() => runAction(item, "trash")}
+                      >
+                        🗑 Trash
+                      </button>
+                    )}
                     {ui.busy && (
                       <span
                         style={{
@@ -489,7 +545,7 @@ export default function InteractiveInbox({
                   <div className="refine-row" style={{ marginTop: "0.65rem" }}>
                     <input
                       type="text"
-                      placeholder='Or tell me what to do (e.g. "reply saying Friday works" or "add to calendar")'
+                      placeholder='Tell me anything (e.g. "trash this", "label Finance", "extract tasks", "translate to Hindi", "forward to ...")'
                       value={ui.customInput ?? ""}
                       disabled={ui.busy}
                       onChange={(e) =>

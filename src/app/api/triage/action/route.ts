@@ -61,7 +61,8 @@ export async function POST(req: NextRequest) {
       actionType === "custom" ? "deep_summary" : actionType;
     let resolvedInstruction = instruction.trim();
 
-    // Let Gemini interpret free-text commands ("archive this", "reply saying yes to Wed", "add to calendar")
+    // Let Gemini interpret free-text commands ("delete this", "trash it", "star this", "translate to Hindi", etc.)
+    let extractedTarget: string | undefined;
     if (actionType === "custom") {
       if (!resolvedInstruction) {
         return NextResponse.json(
@@ -73,16 +74,21 @@ export async function POST(req: NextRequest) {
       const router = await generateJSON<{
         actionType: TriageActionType;
         instruction?: string;
+        target?: string;
       }>(
         [
           "Pick the single best action for this user command on an email.",
-          'Allowed actionType values: "archive", "unarchive", "draft_reply", "create_event", "log_sheet", "deep_summary", "skip".',
+          'Allowed actionType values: "archive", "unarchive", "trash", "untrash", "mark_read", "mark_unread", "star", "unstar", "label", "forward", "extract_tasks", "translate", "draft_reply", "create_event", "log_sheet", "deep_summary", "skip".',
+          'For "trash", map requests like "delete", "remove", "throw away", "trash", "bin".',
+          'For "label", put the label name in "target" (e.g. "Finance").',
+          'For "forward", put the recipient email address in "target" and any optional intro note in "instruction".',
+          'For "translate", put the target language in "target" (e.g. "Hindi", "Spanish").',
           "",
           `Email subject: ${email.subject}`,
           `Email from: ${email.from}`,
           `User command: "${resolvedInstruction}"`,
           "",
-          'Return JSON: { "actionType": "...", "instruction": "..." }',
+          'Return JSON: { "actionType": "...", "target": "...", "instruction": "..." }',
         ].join("\n"),
         {
           systemInstruction:
@@ -90,18 +96,30 @@ export async function POST(req: NextRequest) {
         }
       );
 
-      if (
-        [
-          "archive",
-          "unarchive",
-          "draft_reply",
-          "create_event",
-          "log_sheet",
-          "deep_summary",
-          "skip",
-        ].includes(router.actionType)
-      ) {
+      const allowedTypes = [
+        "archive",
+        "unarchive",
+        "trash",
+        "untrash",
+        "mark_read",
+        "mark_unread",
+        "star",
+        "unstar",
+        "label",
+        "forward",
+        "extract_tasks",
+        "translate",
+        "draft_reply",
+        "create_event",
+        "log_sheet",
+        "deep_summary",
+        "skip",
+      ];
+      if (allowedTypes.includes(router.actionType)) {
         resolvedType = router.actionType;
+      }
+      if (router.target && typeof router.target === "string") {
+        extractedTarget = router.target.trim();
       }
       if (router.instruction) {
         resolvedInstruction = `${resolvedInstruction} (${router.instruction})`;
@@ -131,6 +149,164 @@ export async function POST(req: NextRequest) {
         ok: true,
         actionType: "unarchive",
         headline: "Restored to your Inbox",
+      });
+    }
+
+    if (resolvedType === "trash") {
+      await gmail.trashEmail(email.id);
+      return NextResponse.json({
+        ok: true,
+        actionType: "trash",
+        headline: "Moved to Gmail Trash (recoverable for 30 days)",
+      });
+    }
+
+    if (resolvedType === "untrash") {
+      await gmail.untrashEmail(email.id);
+      return NextResponse.json({
+        ok: true,
+        actionType: "untrash",
+        headline: "Restored from Trash",
+      });
+    }
+
+    if (resolvedType === "mark_read") {
+      await gmail.markRead(email.id);
+      return NextResponse.json({
+        ok: true,
+        actionType: "mark_read",
+        headline: "Marked as read",
+      });
+    }
+
+    if (resolvedType === "mark_unread") {
+      await gmail.markUnread(email.id);
+      return NextResponse.json({
+        ok: true,
+        actionType: "mark_unread",
+        headline: "Marked as unread",
+      });
+    }
+
+    if (resolvedType === "star") {
+      await gmail.starEmail(email.id);
+      return NextResponse.json({
+        ok: true,
+        actionType: "star",
+        headline: "Starred in Gmail",
+      });
+    }
+
+    if (resolvedType === "unstar") {
+      await gmail.unstarEmail(email.id);
+      return NextResponse.json({
+        ok: true,
+        actionType: "unstar",
+        headline: "Star removed",
+      });
+    }
+
+    if (resolvedType === "label") {
+      let labelName = extractedTarget || instruction.trim();
+      if (!labelName) {
+        const picked = await generateJSON<{ label: string }>(
+          [
+            "Pick ONE concise Gmail label name (1-2 words, e.g. Finance, Newsletters, Travel, Recruiting, Meetings, Urgent, Client, Updates) for this email.",
+            `From: ${email.from}`,
+            `Subject: ${email.subject}`,
+            `Body: ${(email.body || email.snippet || "").slice(0, 1500)}`,
+            'Return JSON: { "label": "..." }',
+          ].join("\n"),
+          { systemInstruction: "Return valid JSON only." }
+        );
+        labelName = picked.label?.trim() || "BrainDump";
+      }
+      const label = await gmail.ensureLabel(labelName);
+      await gmail.labelEmail(email.id, [label.id]);
+      return NextResponse.json({
+        ok: true,
+        actionType: "label",
+        headline: `Labeled "${label.name}" in Gmail`,
+        meta: { label: label.name },
+      });
+    }
+
+    if (resolvedType === "forward") {
+      const emailMatch = `${extractedTarget ?? ""} ${instruction}`.match(
+        /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/
+      );
+      const recipient = emailMatch?.[0];
+      if (!recipient) {
+        return NextResponse.json(
+          { error: 'Please include a recipient email address (e.g. "forward to alex@company.com").' },
+          { status: 400 }
+        );
+      }
+      const note =
+        actionType === "custom"
+          ? resolvedInstruction.replace(recipient, "").replace(/forward\s*(this|email|it)?\s*(to)?/i, "").trim()
+          : instruction.trim();
+      await gmail.forwardEmail(email.id, recipient, note || undefined);
+      return NextResponse.json({
+        ok: true,
+        actionType: "forward",
+        headline: `Forwarded to ${recipient}`,
+        detail: note ? `Note: ${note}` : undefined,
+        meta: { to: recipient },
+      });
+    }
+
+    if (resolvedType === "extract_tasks") {
+      const parsed = await generateJSON<{
+        items?: Array<{ task: string; owner?: string; due?: string; priority?: string }>;
+      }>(
+        [
+          "Extract all concrete action items, requests, and follow-ups from this email.",
+          "Include owner (if named), due date (if mentioned), and priority (high|medium|low).",
+          `From: ${email.from}`,
+          `Subject: ${email.subject}`,
+          "Body:",
+          (email.body || email.snippet || "").slice(0, 5000),
+          'Return JSON: { "items": [{ "task": "...", "owner": "...", "due": "...", "priority": "medium" }] }',
+        ].join("\n"),
+        {
+          systemInstruction:
+            "Extract clear, actionable tasks accurately. Return valid JSON only.",
+        }
+      );
+      const tasks = Array.isArray(parsed?.items)
+        ? parsed.items.filter((t) => t && typeof t.task === "string" && t.task.trim())
+        : [];
+      return NextResponse.json({
+        ok: true,
+        actionType: "extract_tasks",
+        headline:
+          tasks.length > 0
+            ? `Found ${tasks.length} action item${tasks.length === 1 ? "" : "s"}`
+            : "No specific action items found",
+        meta: { tasks },
+      });
+    }
+
+    if (resolvedType === "translate") {
+      const language = extractedTarget || "English";
+      const translated = await generate(
+        [
+          `Translate this email into ${language}. Preserve paragraphs and tone.`,
+          "",
+          `Subject: ${email.subject}`,
+          (email.body || email.snippet || "").slice(0, 5000),
+        ].join("\n"),
+        {
+          systemInstruction:
+            "You are an accurate, natural translator. Return only the translated email text.",
+        }
+      );
+      return NextResponse.json({
+        ok: true,
+        actionType: "translate",
+        headline: `Translated to ${language}`,
+        detail: translated.trim(),
       });
     }
 

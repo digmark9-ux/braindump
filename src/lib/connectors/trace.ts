@@ -25,19 +25,35 @@ const OP_LABELS: Record<string, string> = {
   "gmail.searchEmails": "Search Emails",
   "gmail.listRecent": "List Recent Emails",
   "gmail.archiveEmail": "Archive Email",
+  "gmail.unarchiveEmail": "Restore Email to Inbox",
+  "gmail.trashEmail": "Move Email to Trash",
+  "gmail.untrashEmail": "Restore Email from Trash",
+  "gmail.markRead": "Mark Email Read",
+  "gmail.markUnread": "Mark Email Unread",
+  "gmail.starEmail": "Star Email",
+  "gmail.unstarEmail": "Unstar Email",
   "gmail.labelEmail": "Label Email",
+  "gmail.listLabels": "List Gmail Labels",
+  "gmail.ensureLabel": "Find or Create Label",
+  "gmail.forwardEmail": "Forward Email",
   "google_sheets.readRows": "Read Sheet Rows",
   "google_sheets.appendRow": "Append Sheet Row",
   "google_sheets.readCell": "Read Sheet Cell",
   "google_sheets.updateCell": "Update Sheet Cell",
   "google_sheets.createSheet": "Create Spreadsheet",
+  "google_sheets.listTabs": "List Sheet Tabs",
   "google_calendar.createEvent": "Create Calendar Event",
   "google_calendar.listEvents": "List Calendar Events",
+  "google_calendar.findFreeSlots": "Find Free Time Slots",
   "google_calendar.deleteEvent": "Delete Calendar Event",
   "google_calendar.updateEvent": "Update Calendar Event",
   "ai.generate": "Generate with AI",
   "ai.generateReply": "Draft Reply with AI",
   "ai.extractJSON": "Extract JSON with AI",
+  "ai.summarize": "Summarize with AI",
+  "ai.classifyEmail": "Classify Email with AI",
+  "ai.extractActionItems": "Extract Action Items",
+  "ai.translate": "Translate with AI",
 };
 
 function summarizeDetail(key: string, args: unknown[], result: unknown): string | undefined {
@@ -59,9 +75,27 @@ function summarizeDetail(key: string, args: unknown[], result: unknown): string 
     const subject = typeof args[1] === "string" ? args[1] : "";
     return `To ${to.slice(0, 40)}${subject ? ` · "${subject.slice(0, 64)}"` : ""}`;
   }
+  if (key === "gmail.forwardEmail") {
+    const to = typeof args[1] === "string" ? args[1] : "";
+    return to ? `Forwarded to ${to.slice(0, 40)}` : "Forwarded email";
+  }
+  if (key === "gmail.ensureLabel" && typeof args[0] === "string") {
+    return `Label "${args[0].slice(0, 32)}"`;
+  }
+  if (key === "gmail.listLabels") {
+    const count = Array.isArray(result) ? result.length : 0;
+    return `${count} label${count === 1 ? "" : "s"}`;
+  }
+  if (key === "gmail.trashEmail") {
+    return "Moved to Trash (recoverable)";
+  }
   if (key === "google_calendar.listEvents") {
     const count = Array.isArray(result) ? result.length : 0;
     return `${count} event${count === 1 ? "" : "s"} found`;
+  }
+  if (key === "google_calendar.findFreeSlots") {
+    const count = Array.isArray(result) ? result.length : 0;
+    return `${count} open slot${count === 1 ? "" : "s"}`;
   }
   if (key === "google_calendar.createEvent" && args[0] && typeof args[0] === "object") {
     const summary = (args[0] as { summary?: string }).summary;
@@ -74,9 +108,29 @@ function summarizeDetail(key: string, args: unknown[], result: unknown): string 
     const rows = Array.isArray(result) ? result.length : 0;
     return `${rows} row${rows === 1 ? "" : "s"} read`;
   }
+  if (key === "google_sheets.listTabs") {
+    const count = Array.isArray(result) ? result.length : 0;
+    return `${count} tab${count === 1 ? "" : "s"}`;
+  }
   if (key === "ai.generateReply" && args[0] && typeof args[0] === "object") {
     const subject = (args[0] as { subject?: string }).subject;
     return subject ? `Replied to "${subject.slice(0, 42)}"` : "Drafted reply";
+  }
+  if (key === "ai.classifyEmail" && result && typeof result === "object") {
+    const cat = (result as { category?: string }).category;
+    const prio = (result as { priority?: string }).priority;
+    return cat ? `${cat}${prio ? ` (${prio})` : ""}` : "Classified email";
+  }
+  if (key === "ai.extractActionItems") {
+    const count = Array.isArray(result) ? result.length : 0;
+    return `${count} action item${count === 1 ? "" : "s"}`;
+  }
+  if (key === "ai.translate" && typeof args[1] === "string") {
+    return `Translated to ${args[1].slice(0, 24)}`;
+  }
+  if (key === "ai.summarize") {
+    const len = typeof result === "string" ? result.length : 0;
+    return `${len} chars summary`;
   }
   if (key === "ai.generate") {
     const len = typeof result === "string" ? result.length : 0;

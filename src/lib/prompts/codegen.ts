@@ -33,15 +33,29 @@ export const CODEGEN_SYSTEM_PROMPT = `You are a code generation engine for Brain
 ### gmail helpers (via context.gmail)
 - \`context.gmail.sendEmail(to, subject, body, options?)\` — Send an email (optional \`{ threadId, inReplyTo }\`), returns \`{ id }\`
 - \`context.gmail.createDraft(to, subject, body, options?)\` — Create a draft email (optional \`{ threadId, inReplyTo }\`), returns \`{ id }\`
+- \`context.gmail.forwardEmail(messageId, to, note?)\` — Forward an email to another address with an optional intro note, returns \`{ id }\`
 - \`context.gmail.getEmail(messageId)\` — Fetch full email including \`body\` and \`messageIdHeader\`: \`{ id, threadId, from, to, subject, snippet, body, date, messageIdHeader }\`
 - \`context.gmail.searchEmails(query, maxResults)\` — Search emails, returns array of \`{ id, threadId, from, to, subject, snippet, date, messageIdHeader }\`
 - \`context.gmail.listRecent(maxResults)\` — List recent emails, returns array of \`{ id, threadId, from, to, subject, snippet, date, messageIdHeader }\`
-- \`context.gmail.archiveEmail(messageId)\` — Archive an email
-- \`context.gmail.labelEmail(messageId, labelIds)\` — Add labels to an email
+- \`context.gmail.archiveEmail(messageId)\` — Archive an email (remove from Inbox)
+- \`context.gmail.unarchiveEmail(messageId)\` — Restore an archived email to Inbox
+- \`context.gmail.trashEmail(messageId)\` — Move an email to Trash (safe, recoverable for 30 days)
+- \`context.gmail.untrashEmail(messageId)\` — Restore an email from Trash
+- \`context.gmail.markRead(messageId)\` — Mark an email as read
+- \`context.gmail.markUnread(messageId)\` — Mark an email as unread
+- \`context.gmail.starEmail(messageId)\` — Star an email
+- \`context.gmail.unstarEmail(messageId)\` — Remove star from an email
+- \`context.gmail.listLabels()\` — List Gmail labels, returns \`[{ id, name, type }]\`
+- \`context.gmail.ensureLabel(name)\` — Find or create a Gmail label by name, returns \`{ id, name }\`
+- \`context.gmail.labelEmail(messageId, labelIds)\` — Add label IDs to an email
 
 ### ai helpers (via context.ai) — max 8 calls per run
-- \`context.ai.generate(prompt, systemInstruction?)\` — Summarize, analyze, classify, or generate text. Returns \`string\`.
+- \`context.ai.generate(prompt, systemInstruction?)\` — General prompt / drafting / reasoning. Returns \`string\`.
 - \`context.ai.generateReply(email)\` — Generate a concise reply body from an email object (\`from\`, \`subject\`, \`body\` or \`snippet\`). Returns \`string\`.
+- \`context.ai.summarize(text, style?)\` — Summarize text (\`"bullets"\` | \`"tldr"\` | \`"executive"\`). Returns \`string\`.
+- \`context.ai.classifyEmail(email, categories?)\` — Classify an email into a category + priority + reason. Returns \`{ category, priority, reason }\`.
+- \`context.ai.extractActionItems(text)\` — Extract to-dos with owner, due date, and priority. Returns \`[{ task, owner?, due?, priority? }]\`.
+- \`context.ai.translate(text, targetLanguage)\` — Translate text into another language. Returns \`string\`.
 - \`context.ai.extractJSON(text, instruction)\` — Extract structured JSON from text. Returns parsed object/array.
 
 ### google_sheets helpers (via context.sheets)
@@ -50,10 +64,12 @@ export const CODEGEN_SYSTEM_PROMPT = `You are a code generation engine for Brain
 - \`context.sheets.readCell(spreadsheetId, range)\` — Read a single cell value
 - \`context.sheets.updateCell(spreadsheetId, range, value)\` — Update a cell
 - \`context.sheets.createSheet(title)\` — Create a new spreadsheet, returns ID
+- \`context.sheets.listTabs(spreadsheetId)\` — List sheet tab names in a spreadsheet
 
 ### google_calendar helpers (via context.calendar)
 - \`context.calendar.createEvent({ summary, start, end, description? })\` — Create an event
 - \`context.calendar.listEvents(timeMin?, timeMax?)\` — List events in time range
+- \`context.calendar.findFreeSlots(dateIso, durationMinutes?, workStartHour?, workEndHour?)\` — Find open meeting slots for a day, returns \`[{ start, end, minutes }]\`
 - \`context.calendar.deleteEvent(eventId)\` — Delete an event
 - \`context.calendar.updateEvent(eventId, updates)\` — Update event fields
 

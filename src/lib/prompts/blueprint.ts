@@ -60,10 +60,20 @@ export const CONNECTOR_ACTIONS = {
       "search_emails",
       "list_recent",
       "archive_email",
+      "unarchive_email",
+      "trash_email",
+      "untrash_email",
+      "mark_read",
+      "mark_unread",
+      "star_email",
+      "unstar_email",
       "label_email",
+      "list_labels",
+      "ensure_label",
+      "forward_email",
     ],
     description:
-      "Send, draft (threaded replies supported), read full body, search, list, archive, or label emails",
+      "Send, forward, draft (threaded replies supported), read full body, search, list, archive, move to Trash (recoverable 30-day delete), mark read/unread, star/unstar, or create & apply labels",
   },
   google_sheets: {
     operations: [
@@ -72,22 +82,32 @@ export const CONNECTOR_ACTIONS = {
       "read_cell",
       "update_cell",
       "create_sheet",
+      "list_tabs",
     ],
-    description: "Read rows, append data, read/update cells, or create sheets",
+    description: "Read rows, append data, read/update cells, create sheets, or list sheet tabs",
   },
   google_calendar: {
     operations: [
       "create_event",
       "list_events",
+      "find_free_slots",
       "delete_event",
       "update_event",
     ],
-    description: "Create, list, delete, or update calendar events",
+    description: "Create, list, find free time slots, delete, or update calendar events",
   },
   ai: {
-    operations: ["generate", "generate_reply", "extract_json"],
+    operations: [
+      "generate",
+      "generate_reply",
+      "extract_json",
+      "summarize",
+      "classify_email",
+      "extract_action_items",
+      "translate",
+    ],
     description:
-      "Summarize/analyze text, draft context-aware email replies, or extract structured JSON",
+      "Summarize/brief text, classify emails, extract action items or structured JSON, translate, or draft context-aware replies",
   },
 } as const;
 
@@ -117,7 +137,9 @@ ${Object.entries(CONNECTOR_ACTIONS)
 7. Only use {{placeholder}} strings for values that are truly required and cannot be inferred or derived at runtime:
    - When the user says "email me", "send me", or "my email", ALWAYS use "{{user_email}}" (the app auto-fills it from their signed-in Google account without asking).
    - For email reply drafts, NEVER use placeholders for recipient, subject, or body — derive them from each email and use ai.generate_reply.
-   - For summarizing, analyzing, classifying, or extracting fields from emails/events/rows, include an ai step instead of asking the user for text.
+   - For summarizing, analyzing, classifying, translating, or extracting fields/action items from emails/events/rows, include an ai step instead of asking the user for text.
+   - When the user asks to "delete" or "remove" emails, ALWAYS use \`gmail.trash_email\` (safe, recoverable Gmail Trash — never permanent delete).
+   - When applying a custom Gmail label by name, use \`gmail.ensure_label\` first and pass its returned \`id\` to \`gmail.label_email\`.
    - Cap batch email/reply processing to a small number (default max 5) so runs stay fast.
 
 ## Output Format

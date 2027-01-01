@@ -104,7 +104,13 @@ const STORAGE_KEY_PREFIX = "braindump_automations_v1_";
 
 const SIDE_EFFECT_OPS = new Set([
   "send_email",
+  "forward_email",
   "archive_email",
+  "trash_email",
+  "mark_read",
+  "mark_unread",
+  "star_email",
+  "unstar_email",
   "label_email",
   "delete_event",
   "update_event",

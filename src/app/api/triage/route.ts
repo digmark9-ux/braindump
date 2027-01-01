@@ -32,6 +32,16 @@ export type TriageCategory =
 export type TriageActionType =
   | "archive"
   | "unarchive"
+  | "trash"
+  | "untrash"
+  | "mark_read"
+  | "mark_unread"
+  | "star"
+  | "unstar"
+  | "label"
+  | "forward"
+  | "extract_tasks"
+  | "translate"
   | "draft_reply"
   | "create_event"
   | "log_sheet"
@@ -86,6 +96,11 @@ const VALID_CATEGORIES = new Set<string>([
 
 const VALID_ACTIONS = new Set<string>([
   "archive",
+  "trash",
+  "mark_read",
+  "star",
+  "label",
+  "extract_tasks",
   "draft_reply",
   "create_event",
   "log_sheet",
@@ -111,11 +126,11 @@ function fallbackForEmail(email: {
       category: "newsletter",
       priority: "low",
       summary: [email.snippet || "Newsletter / digest email."],
-      question: "Interested in this issue, or should I archive it?",
+      question: "Interested in this issue, or should I archive or trash it?",
       suggestedActions: [
         { id: "deep", label: "Key takeaways", type: "deep_summary", instruction: "Give me the 3 best points from this newsletter." },
         { id: "arch", label: "Archive", type: "archive" },
-        { id: "skip", label: "Keep unread", type: "skip" },
+        { id: "label", label: "Label Newsletters", type: "label", instruction: "Newsletters" },
       ],
     };
   }
@@ -124,11 +139,11 @@ function fallbackForEmail(email: {
       category: "invoice",
       priority: "medium",
       summary: [email.snippet || "Invoice received."],
-      question: "Want to log this invoice to a Sheet or archive it?",
+      question: "Want to log this invoice to a Sheet or label it Finance?",
       suggestedActions: [
         { id: "sheet", label: "Log to Sheet", type: "log_sheet", instruction: "Extract vendor, invoice number, amount, currency, and due date." },
+        { id: "label", label: "Label Finance", type: "label", instruction: "Finance" },
         { id: "reply", label: "Acknowledge", type: "draft_reply", instruction: "Draft a brief confirmation that we received the invoice." },
-        { id: "arch", label: "Archive", type: "archive" },
       ],
     };
   }
@@ -139,7 +154,7 @@ function fallbackForEmail(email: {
     question: "What would you like me to do with this email?",
     suggestedActions: [
       { id: "reply", label: "Draft reply", type: "draft_reply" },
-      { id: "deep", label: "Summarize", type: "deep_summary" },
+      { id: "tasks", label: "Action items", type: "extract_tasks" },
       { id: "arch", label: "Archive", type: "archive" },
     ],
   };
@@ -190,12 +205,15 @@ export async function POST(req: NextRequest) {
       '- "priority": "high" | "medium" | "low"',
       '- "summary": array of 2 to 3 crisp, informative bullet points highlighting the best/most important facts (amounts, dates, deadlines, topics, or asks — NOT generic filler)',
       '- "question": ONE short, friendly conversational sentence asking the user what they want to do (tailored to the email! For example, for a newsletter: "Interested in the agent updates here, or should I archive it?"; for an invoice: "Want me to log this $1,250 invoice to a Sheet or draft a reply?"; for a meeting: "Want to add Tue 2pm to your calendar or reply suggesting another time?")',
-      '- "suggestedActions": 3 tailored quick actions, each with { id, label (2-3 words max), type ("archive" | "draft_reply" | "create_event" | "log_sheet" | "deep_summary" | "skip"), instruction? }',
+      '- "suggestedActions": 3 tailored quick actions, each with { id, label (2-3 words max), type ("archive" | "trash" | "mark_read" | "star" | "label" | "extract_tasks" | "draft_reply" | "create_event" | "log_sheet" | "deep_summary" | "skip"), instruction? }',
+      "  * Note: the UI already shows a Trash button on every card, so only include 'trash' in suggestedActions when it's clearly spam/promo/unwanted outreach.",
+      "  * For 'label', set instruction to a short Gmail label name (e.g. 'Finance', 'Newsletters', 'Travel', 'Recruiting').",
       "  * NEVER suggest draft_reply for newsletters or receipts!",
-      "  * For newsletters, suggest deep_summary ('Key takeaways'), archive ('Archive'), skip ('Read later').",
-      "  * For invoices/receipts, suggest log_sheet ('Log to Sheet'), archive ('Archive'), deep_summary ('Details').",
-      "  * For meetings, suggest create_event ('Add to Calendar'), draft_reply ('Draft reply'), archive ('Archive').",
-      "  * For urgent/client/outreach, suggest draft_reply ('Draft reply'), deep_summary ('Full brief'), archive ('Archive').",
+      "  * For newsletters, suggest deep_summary ('Key takeaways'), archive ('Archive'), mark_read ('Mark read').",
+      "  * For invoices/receipts, suggest log_sheet ('Log to Sheet'), label ('Label Finance'), archive ('Archive').",
+      "  * For meetings, suggest create_event ('Add to Calendar'), draft_reply ('Draft reply'), star ('Star').",
+      "  * For urgent/client/updates, suggest draft_reply ('Draft reply'), extract_tasks ('Action items'), star ('Star').",
+      "  * For outreach/recruiting, suggest draft_reply ('Draft reply'), deep_summary ('Details'), trash ('Trash').",
       "",
       'Output JSON format: { "items": [ ... ] }',
       "",

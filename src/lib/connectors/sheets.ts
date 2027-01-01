@@ -10,6 +10,7 @@ export interface SheetsHelpers {
   readCell: (spreadsheetId: string, range: string) => Promise<string>;
   updateCell: (spreadsheetId: string, range: string, value: string) => Promise<void>;
   createSheet: (title: string) => Promise<string>;
+  listTabs: (spreadsheetId: string) => Promise<string[]>;
 }
 
 export function createSheetsHelpers(
@@ -44,6 +45,10 @@ export function createSheetsHelpers(
       createSheet: async (title) => {
         console.log(`[DRY RUN] Would create spreadsheet "${title}"`);
         return "dry-run-spreadsheet-id";
+      },
+      listTabs: async (spreadsheetId) => {
+        console.log(`[DRY RUN] Would list tabs for spreadsheet ${spreadsheetId}`);
+        return ["Sheet1", "Summary"];
       },
     };
   }
@@ -90,6 +95,16 @@ export function createSheetsHelpers(
         },
       });
       return res.data.spreadsheetId!;
+    },
+
+    listTabs: async (spreadsheetId) => {
+      const res = await sheets.spreadsheets.get({
+        spreadsheetId,
+        fields: "sheets.properties.title",
+      });
+      return (res.data.sheets ?? [])
+        .map((s) => s.properties?.title)
+        .filter((t): t is string => Boolean(t));
     },
   };
 }

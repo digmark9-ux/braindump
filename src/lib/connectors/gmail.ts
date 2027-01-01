@@ -30,7 +30,20 @@ export interface GmailHelpers {
   listRecent: (maxResults?: number) => Promise<EmailSummary[]>;
   archiveEmail: (messageId: string) => Promise<void>;
   unarchiveEmail: (messageId: string) => Promise<void>;
+  trashEmail: (messageId: string) => Promise<void>;
+  untrashEmail: (messageId: string) => Promise<void>;
+  markRead: (messageId: string) => Promise<void>;
+  markUnread: (messageId: string) => Promise<void>;
+  starEmail: (messageId: string) => Promise<void>;
+  unstarEmail: (messageId: string) => Promise<void>;
   labelEmail: (messageId: string, labelIds: string[]) => Promise<void>;
+  listLabels: () => Promise<Array<{ id: string; name: string; type?: string }>>;
+  ensureLabel: (name: string) => Promise<{ id: string; name: string }>;
+  forwardEmail: (
+    messageId: string,
+    to: string,
+    note?: string
+  ) => Promise<{ id: string }>;
 }
 
 export interface EmailSummary {
@@ -172,8 +185,50 @@ export function createGmailHelpers(
       unarchiveEmail: async (messageId) => {
         console.log(`[DRY RUN] Would restore email ${messageId} to inbox`);
       },
+      trashEmail: async (messageId) => {
+        console.log(`[DRY RUN] Would move email ${messageId} to Trash`);
+      },
+      untrashEmail: async (messageId) => {
+        console.log(`[DRY RUN] Would restore email ${messageId} from Trash`);
+      },
+      markRead: async (messageId) => {
+        console.log(`[DRY RUN] Would mark email ${messageId} as read`);
+      },
+      markUnread: async (messageId) => {
+        console.log(`[DRY RUN] Would mark email ${messageId} as unread`);
+      },
+      starEmail: async (messageId) => {
+        console.log(`[DRY RUN] Would star email ${messageId}`);
+      },
+      unstarEmail: async (messageId) => {
+        console.log(`[DRY RUN] Would remove star from email ${messageId}`);
+      },
       labelEmail: async (messageId, labelIds) => {
         console.log(`[DRY RUN] Would label email ${messageId} with ${labelIds}`);
+      },
+      listLabels: async () => {
+        console.log(`[DRY RUN] Would list Gmail labels`);
+        return [
+          { id: "INBOX", name: "INBOX", type: "system" },
+          { id: "STARRED", name: "STARRED", type: "system" },
+          { id: "Label_1", name: "Finance", type: "user" },
+          { id: "Label_2", name: "Newsletters", type: "user" },
+        ];
+      },
+      ensureLabel: async (name) => {
+        const clean = String(name ?? "").trim() || "BrainDump";
+        console.log(`[DRY RUN] Would find or create Gmail label "${clean}"`);
+        return {
+          id: `dry-run-label-${clean.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+          name: clean,
+        };
+      },
+      forwardEmail: async (messageId, to, note) => {
+        console.log(
+          `[DRY RUN] Would forward email ${messageId} to ${to}` +
+            (note ? ` with note: "${note.slice(0, 60)}"` : "")
+        );
+        return { id: "dry-run-fwd-id" };
       },
     };
   }
@@ -309,12 +364,125 @@ export function createGmailHelpers(
       });
     },
 
+    trashEmail: async (messageId) => {
+      await gmail.users.messages.trash({
+        userId: "me",
+        id: messageId,
+      });
+    },
+
+    untrashEmail: async (messageId) => {
+      await gmail.users.messages.untrash({
+        userId: "me",
+        id: messageId,
+      });
+    },
+
+    markRead: async (messageId) => {
+      await gmail.users.messages.modify({
+        userId: "me",
+        id: messageId,
+        requestBody: { removeLabelIds: ["UNREAD"] },
+      });
+    },
+
+    markUnread: async (messageId) => {
+      await gmail.users.messages.modify({
+        userId: "me",
+        id: messageId,
+        requestBody: { addLabelIds: ["UNREAD"] },
+      });
+    },
+
+    starEmail: async (messageId) => {
+      await gmail.users.messages.modify({
+        userId: "me",
+        id: messageId,
+        requestBody: { addLabelIds: ["STARRED"] },
+      });
+    },
+
+    unstarEmail: async (messageId) => {
+      await gmail.users.messages.modify({
+        userId: "me",
+        id: messageId,
+        requestBody: { removeLabelIds: ["STARRED"] },
+      });
+    },
+
     labelEmail: async (messageId, labelIds) => {
       await gmail.users.messages.modify({
         userId: "me",
         id: messageId,
         requestBody: { addLabelIds: labelIds },
       });
+    },
+
+    listLabels: async () => {
+      const res = await gmail.users.labels.list({ userId: "me" });
+      return (res.data.labels ?? [])
+        .filter((l) => Boolean(l.id && l.name))
+        .map((l) => ({
+          id: l.id!,
+          name: l.name!,
+          type: l.type ?? undefined,
+        }));
+    },
+
+    ensureLabel: async (name) => {
+      const clean = stripHeaderLineBreaks(name) || "BrainDump";
+      const existingRes = await gmail.users.labels.list({ userId: "me" });
+      const match = (existingRes.data.labels ?? []).find(
+        (l) => l.name?.toLowerCase() === clean.toLowerCase() && l.id
+      );
+      if (match?.id && match.name) {
+        return { id: match.id, name: match.name };
+      }
+      const created = await gmail.users.labels.create({
+        userId: "me",
+        requestBody: {
+          name: clean,
+          labelListVisibility: "labelShow",
+          messageListVisibility: "show",
+        },
+      });
+      return { id: created.data.id!, name: created.data.name || clean };
+    },
+
+    forwardEmail: async (messageId, to, note) => {
+      const detail = await gmail.users.messages.get({
+        userId: "me",
+        id: messageId,
+        format: "full",
+      });
+      const headers = detail.data.payload?.headers ?? [];
+      const getHeader = (name: string) =>
+        headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value ?? "";
+      const originalSubject = getHeader("Subject") || "(No subject)";
+      const originalFrom = getHeader("From") || "Unknown sender";
+      const originalDate = getHeader("Date") || "";
+      const originalBody =
+        extractBodyText(detail.data.payload).trim() || detail.data.snippet || "";
+
+      const fwdSubject = /^fwd:/i.test(originalSubject)
+        ? originalSubject
+        : `Fwd: ${originalSubject}`;
+      const bodyParts = [
+        ...(note?.trim() ? [note.trim(), ""] : []),
+        "---------- Forwarded message ---------",
+        `From: ${originalFrom}`,
+        ...(originalDate ? [`Date: ${originalDate}`] : []),
+        `Subject: ${originalSubject}`,
+        "",
+        originalBody.slice(0, MAX_EMAIL_BODY_CHARS),
+      ];
+      const res = await gmail.users.messages.send({
+        userId: "me",
+        requestBody: {
+          raw: encodeRawEmail(to, fwdSubject, bodyParts.join("\n")),
+        },
+      });
+      return { id: res.data.id! };
     },
   };
 }
