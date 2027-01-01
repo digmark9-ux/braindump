@@ -1,13 +1,21 @@
 "use client";
 
 /**
- * BrainDump — Main Page (V0)
- * ──────────────────────────
- * One page. One flow.
- * Type a sentence → see a preview → approve → run.
+ * BrainDump — Main App
+ * ────────────────────
+ * Voice or type a sentence → visual blueprint → dry run with live trace → approve & run.
+ * Includes a categorized 18-prompt library and persistent My Automations view.
  */
-import { useState } from "react";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession, signIn, signOut, SessionProvider } from "next-auth/react";
+import {
+  PROMPT_TEMPLATES,
+  TEMPLATE_CATEGORIES,
+  type TemplateCategory,
+} from "@/lib/templates";
+import type { TraceStep } from "@/lib/connectors/trace";
+import ResultView from "@/components/ResultView";
 
 export default function Home() {
   return (
@@ -15,58 +23,6 @@ export default function Home() {
       <App />
     </SessionProvider>
   );
-}
-
-function App() {
-  const { data: session, status } = useSession();
-
-  if (status === "loading") {
-    return (
-      <div className="container">
-        <div className="loading">
-          <div className="spinner" />
-          <span>Loading...</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (!session) {
-    return (
-      <div className="container">
-        <div className="signin-page">
-          <h1>🧠 BrainDump</h1>
-          <p>Describe any task in plain English. We'll automate it.</p>
-          <button className="btn-google" onClick={() => signIn("google")}>
-            <svg width="20" height="20" viewBox="0 0 24 24">
-              <path
-                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                fill="#4285F4"
-              />
-              <path
-                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                fill="#34A853"
-              />
-              <path
-                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                fill="#FBBC05"
-              />
-              <path
-                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                fill="#EA4335"
-              />
-            </svg>
-            Sign in with Google
-          </button>
-          <p style={{ marginTop: "1.5rem", fontSize: "0.8rem" }}>
-            We need access to Gmail, Sheets, and Calendar to run your automations.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  return <MainApp session={session} />;
 }
 
 // ─── Types ────────────────────────────────────────────────────
@@ -79,6 +35,22 @@ interface AutomationPayload {
   description: string;
   blueprint: any;
   code: string;
+}
+
+interface SavedAutomation extends AutomationPayload {
+  status: "draft" | "tested" | "active" | "error";
+  lastRunAt: string | null;
+  runCount: number;
+  updatedAt: string;
+}
+
+interface RunResultPayload {
+  success: boolean;
+  message: string;
+  data?: unknown;
+  dryRun?: boolean;
+  durationMs?: number;
+  trace?: TraceStep[];
 }
 
 type AppState =
@@ -101,15 +73,12 @@ type AppState =
   | {
       phase: "result";
       automation: AutomationPayload;
-      runResult: any;
+      runResult: RunResultPayload;
     };
 
-const STARTER_TEMPLATES = [
-  "Every morning, email me a concise AI summary of my unread emails",
-  "Create threaded draft replies for my latest 3 unread emails",
-  "List my calendar events for today and email me a morning brief",
-  "Search my recent 5 emails for invoices and extract amounts as JSON",
-];
+type ActiveTab = "build" | "automations";
+
+const STORAGE_KEY_PREFIX = "braindump_automations_v1_";
 
 const SIDE_EFFECT_OPS = new Set([
   "send_email",
@@ -151,9 +120,124 @@ function formatConnectorLabel(connector: string): string {
   return labels[connector] ?? connector;
 }
 
+function getUniqueConnectors(blueprint: any): string[] {
+  const actions: Array<{ connector?: string }> = Array.isArray(blueprint?.actions)
+    ? blueprint.actions
+    : [];
+  return Array.from(new Set(actions.map((a) => a.connector).filter(Boolean) as string[]));
+}
+
+function formatRelativeTime(iso: string | null): string {
+  if (!iso) return "Never run";
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return "Just now";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+// ─── Landing / Auth Gate ──────────────────────────────────────
+
+function App() {
+  const { data: session, status } = useSession();
+
+  if (status === "loading") {
+    return (
+      <div className="container">
+        <div className="loading" style={{ minHeight: "75vh" }}>
+          <div className="spinner" />
+          <span>Loading BrainDump...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="container">
+        <div className="signin-page">
+          <div className="hero-badge">
+            <span className="hero-dot" />
+            <span>Powered by Gemini + Google Workspace</span>
+          </div>
+          <h1>Turn one sentence into a working automation.</h1>
+          <p className="signin-sub">
+            Describe repetitive work in plain English—or speak it out loud. BrainDump
+            plans the workflow, tests it safely with sample data, and runs it live.
+          </p>
+          <button className="btn-google" onClick={() => signIn("google")}>
+            <svg width="20" height="20" viewBox="0 0 24 24">
+              <path
+                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                fill="#4285F4"
+              />
+              <path
+                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                fill="#34A853"
+              />
+              <path
+                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                fill="#FBBC05"
+              />
+              <path
+                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                fill="#EA4335"
+              />
+            </svg>
+            Continue with Google
+          </button>
+          <div className="service-pills">
+            <span className="flow-connector connector-gmail">Gmail</span>
+            <span className="flow-connector connector-google_calendar">Calendar</span>
+            <span className="flow-connector connector-google_sheets">Sheets</span>
+            <span className="flow-connector connector-ai">Gemini AI</span>
+          </div>
+
+          <div className="landing-preview">
+            <div className="trace-header">
+              <span>Live Workflow Preview</span>
+              <span className="badge badge-success">Dry Run Ready</span>
+            </div>
+            <div className="landing-prompt">
+              &ldquo;Every morning, summarize my unread emails and draft threaded replies to real people.&rdquo;
+            </div>
+            <div className="flow-list">
+              <div className="flow-step">
+                <span className="flow-index">1</span>
+                <span className="flow-connector connector-gmail">Gmail</span>
+                <span>Search unread emails (skip newsletters)</span>
+              </div>
+              <div className="flow-step">
+                <span className="flow-index">2</span>
+                <span className="flow-connector connector-gmail">Gmail</span>
+                <span>Read full email body &amp; thread headers</span>
+              </div>
+              <div className="flow-step">
+                <span className="flow-index">3</span>
+                <span className="flow-connector connector-ai">AI</span>
+                <span>Generate concise, context-aware reply</span>
+              </div>
+              <div className="flow-step">
+                <span className="flow-index">4</span>
+                <span className="flow-connector connector-gmail">Gmail</span>
+                <span>Save threaded draft reply for review</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return <MainApp session={session} />;
+}
+
 // ─── Main App Component ───────────────────────────────────────
 
 function MainApp({ session }: { session: any }) {
+  const storageKey = `${STORAGE_KEY_PREFIX}${session.userId || session.user?.email || "default"}`;
+
+  const [tab, setTab] = useState<ActiveTab>("build");
   const [state, setState] = useState<AppState>({ phase: "input" });
   const [input, setInput] = useState("");
   const [loadingMessage, setLoadingMessage] = useState("Building your automation...");
@@ -162,11 +246,169 @@ function MainApp({ session }: { session: any }) {
     details?: string;
   } | null>(null);
   const [params, setParams] = useState<Record<string, string>>({});
+  const [savedAutomations, setSavedAutomations] = useState<SavedAutomation[]>([]);
+  const [category, setCategory] = useState<TemplateCategory>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isListening, setIsListening] = useState(false);
+  const recognitionRef = useRef<any>(null);
+
+  const persistLocal = useCallback(
+    (list: SavedAutomation[]) => {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(list.slice(0, 30)));
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [storageKey]
+  );
+
+  // Hydrate saved automations from localStorage + optional backend DB
+  useEffect(() => {
+    let local: SavedAutomation[] = [];
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        local = JSON.parse(raw) as SavedAutomation[];
+        setSavedAutomations(local);
+      }
+    } catch {
+      // ignore corrupted localStorage
+    }
+
+    fetch("/api/automations")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.automations) || data.automations.length === 0) {
+          return;
+        }
+        const byId = new Map<string, SavedAutomation>();
+        for (const item of local) byId.set(item.id, item);
+        for (const remote of data.automations as SavedAutomation[]) {
+          byId.set(remote.id, {
+            ...remote,
+            status:
+              remote.status === "active" || remote.status === "error"
+                ? remote.status
+                : remote.runCount > 0
+                ? "tested"
+                : "draft",
+          });
+        }
+        const merged = Array.from(byId.values()).sort(
+          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        );
+        setSavedAutomations(merged);
+        persistLocal(merged);
+      })
+      .catch(() => {
+        // ignore background sync failures
+      });
+  }, [storageKey, persistLocal]);
+
+  const upsertSavedAutomation = useCallback(
+    (
+      automation: AutomationPayload,
+      patch?: Partial<Pick<SavedAutomation, "status" | "lastRunAt" | "runCount">>
+    ) => {
+      setSavedAutomations((prev) => {
+        const existing = prev.find((a) => a.id === automation.id);
+        const now = new Date().toISOString();
+        const nextItem: SavedAutomation = {
+          ...automation,
+          status: patch?.status ?? existing?.status ?? "draft",
+          lastRunAt: patch?.lastRunAt ?? existing?.lastRunAt ?? null,
+          runCount:
+            patch?.runCount !== undefined
+              ? patch.runCount
+              : existing?.runCount ?? 0,
+          updatedAt: now,
+        };
+        const next = [nextItem, ...prev.filter((a) => a.id !== automation.id)];
+        persistLocal(next);
+        return next;
+      });
+    },
+    [persistLocal]
+  );
+
+  const handleDeleteSaved = async (id: string) => {
+    setSavedAutomations((prev) => {
+      const next = prev.filter((a) => a.id !== id);
+      persistLocal(next);
+      return next;
+    });
+    fetch(`/api/automations?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(
+      () => {}
+    );
+  };
+
+  // Voice BrainDump dictation (Web Speech API)
+  const handleToggleVoice = () => {
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setErrorMessage({
+        title: "Voice input isn't supported in this browser.",
+        details: "Try Chrome, Edge, or Safari to dictate your automation.",
+      });
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "en-US";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+
+    const baseText = input.trim();
+    recognition.onresult = (event: any) => {
+      let transcript = "";
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      setInput(baseText ? `${baseText} ${transcript}` : transcript);
+    };
+    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => setIsListening(false);
+
+    recognitionRef.current = recognition;
+    setErrorMessage(null);
+    setIsListening(true);
+    recognition.start();
+  };
+
+  const filteredTemplates = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return PROMPT_TEMPLATES.filter((tpl) => {
+      if (category !== "all" && tpl.category !== category) return false;
+      if (!q) return true;
+      return (
+        tpl.title.toLowerCase().includes(q) ||
+        tpl.prompt.toLowerCase().includes(q) ||
+        tpl.connectors.some((c) => c.toLowerCase().includes(q))
+      );
+    });
+  }, [category, searchQuery]);
 
   const handleSubmit = async (userInput: string, clarificationAnswer?: string) => {
-    const promptInput = clarificationAnswer ? userInput : input;
+    const promptInput = (clarificationAnswer ? userInput : userInput || input).trim();
+    if (!promptInput) return;
+
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+    }
+
+    setTab("build");
     setErrorMessage(null);
-    setLoadingMessage("Building your automation...");
+    setLoadingMessage("Designing blueprint & generating workflow...");
     setState({ phase: "loading" });
 
     try {
@@ -201,6 +443,7 @@ function MainApp({ session }: { session: any }) {
       }
 
       setParams({});
+      upsertSavedAutomation(data.automation, { status: "draft" });
       setState({ phase: "preview", automation: data.automation });
     } catch (error) {
       setErrorMessage({
@@ -248,6 +491,7 @@ function MainApp({ session }: { session: any }) {
         return;
       }
 
+      upsertSavedAutomation(data.automation, { status: "draft" });
       setState({ phase: "preview", automation: data.automation });
     } catch (error) {
       setErrorMessage({
@@ -258,19 +502,19 @@ function MainApp({ session }: { session: any }) {
     }
   };
 
-  const handleDryRun = async () => {
-    if (state.phase !== "preview") return;
+  const executeRun = async (automation: AutomationPayload, dryRun: boolean) => {
+    setTab("build");
     setErrorMessage(null);
-    setState({ phase: "running", automation: state.automation });
+    setState({ phase: "running", automation });
 
     try {
       const res = await fetch("/api/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          automationId: state.automation.id,
-          automationToken: state.automation.token,
-          dryRun: true,
+          automationId: automation.id,
+          automationToken: automation.token,
+          dryRun,
           params,
         }),
       });
@@ -278,73 +522,31 @@ function MainApp({ session }: { session: any }) {
       const result = await res.json().catch(() => ({}));
       if (!res.ok) {
         setErrorMessage({
-          title: result.error || `Dry run failed (${res.status})`,
+          title: result.error || `${dryRun ? "Dry" : "Live"} run failed (${res.status})`,
           details: result.details,
         });
-        setState({ phase: "preview", automation: state.automation });
+        setState({ phase: "preview", automation });
         return;
       }
 
+      const existing = savedAutomations.find((a) => a.id === automation.id);
+      upsertSavedAutomation(automation, {
+        status: !result.success ? "error" : dryRun ? "tested" : "active",
+        lastRunAt: new Date().toISOString(),
+        runCount: (existing?.runCount ?? 0) + 1,
+      });
+
       setState({
         phase: "result",
-        automation: state.automation,
-        runResult: { ...result, dryRun: true },
+        automation,
+        runResult: { ...result, dryRun },
       });
     } catch (error) {
       setErrorMessage({
         title: "Run failed. Please try again.",
         details: error instanceof Error ? error.message : String(error),
       });
-      setState({ phase: "preview", automation: state.automation });
-    }
-  };
-
-  const handleApprove = async () => {
-    if (state.phase !== "result") return;
-    setErrorMessage(null);
-    setState({ phase: "running", automation: state.automation });
-
-    try {
-      const res = await fetch("/api/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          automationId: state.automation.id,
-          automationToken: state.automation.token,
-          dryRun: false,
-          params,
-        }),
-      });
-
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErrorMessage({
-          title: result.error || `Live run failed (${res.status})`,
-          details: result.details,
-        });
-        setState({
-          phase: "result",
-          automation: state.automation,
-          runResult: state.runResult,
-        });
-        return;
-      }
-
-      setState({
-        phase: "result",
-        automation: state.automation,
-        runResult: { ...result, dryRun: false },
-      });
-    } catch (error) {
-      setErrorMessage({
-        title: "Run failed. Please try again.",
-        details: error instanceof Error ? error.message : String(error),
-      });
-      setState({
-        phase: "result",
-        automation: state.automation,
-        runResult: state.runResult,
-      });
+      setState({ phase: "preview", automation });
     }
   };
 
@@ -352,7 +554,7 @@ function MainApp({ session }: { session: any }) {
     if (state.phase !== "result") return;
     const { automation, runResult } = state;
     setErrorMessage(null);
-    setLoadingMessage("Fixing automation with AI...");
+    setLoadingMessage("Diagnosing & fixing automation with AI...");
     setState({ phase: "loading" });
 
     try {
@@ -377,14 +579,13 @@ function MainApp({ session }: { session: any }) {
         return;
       }
 
-      setState({
-        phase: "preview",
-        automation: {
-          ...automation,
-          code: data.code,
-          token: data.token,
-        },
-      });
+      const updated: AutomationPayload = {
+        ...automation,
+        code: data.code,
+        token: data.token,
+      };
+      upsertSavedAutomation(updated, { status: "draft" });
+      setState({ phase: "preview", automation: updated });
     } catch (error) {
       setErrorMessage({
         title: "Network error while fixing automation.",
@@ -394,56 +595,73 @@ function MainApp({ session }: { session: any }) {
     }
   };
 
+  const handleOpenSaved = (saved: SavedAutomation) => {
+    setParams({});
+    setErrorMessage(null);
+    setTab("build");
+    setState({ phase: "preview", automation: saved });
+  };
+
   const handleReset = () => {
     setInput("");
     setParams({});
     setErrorMessage(null);
+    setTab("build");
     setState({ phase: "input" });
   };
 
   return (
     <div className="container">
-      {/* Header */}
-      <div className="header">
-        <h1>🧠 BrainDump</h1>
-        <p>Describe any task in plain English. We&apos;ll automate it.</p>
-        {session.user?.email && (
-          <p style={{ fontSize: "0.8rem", marginTop: "0.5rem" }}>
-            Signed in as {session.user.email} ·{" "}
-            <button
-              onClick={() => signOut()}
-              style={{
-                background: "none",
-                border: "none",
-                color: "var(--text-muted)",
-                cursor: "pointer",
-                textDecoration: "underline",
-              }}
-            >
-              sign out
-            </button>
-          </p>
-        )}
-      </div>
+      {/* Top Navigation Bar */}
+      <nav className="topbar">
+        <button className="brand" onClick={handleReset}>
+          <span>🧠</span>
+          <span>BrainDump</span>
+        </button>
+
+        <div className="nav-tabs">
+          <button
+            className={`nav-tab ${tab === "build" ? "active" : ""}`}
+            onClick={() => setTab("build")}
+          >
+            Build
+          </button>
+          <button
+            className={`nav-tab ${tab === "automations" ? "active" : ""}`}
+            onClick={() => setTab("automations")}
+          >
+            My Automations
+            {savedAutomations.length > 0 && (
+              <span className="nav-count">{savedAutomations.length}</span>
+            )}
+          </button>
+        </div>
+
+        <div className="user-pill">
+          {session.user?.image && (
+            <img
+              src={session.user.image}
+              alt=""
+              className="user-avatar"
+              referrerPolicy="no-referrer"
+            />
+          )}
+          {session.user?.email && <span>{session.user.email.split("@")[0]}</span>}
+          <button className="link-btn" onClick={() => signOut()}>
+            Sign out
+          </button>
+        </div>
+      </nav>
 
       {/* Session expired warning */}
       {session.error === "RefreshAccessTokenError" && (
-        <div
-          className="result result-error"
-          style={{ marginBottom: "1rem", marginTop: 0 }}
-        >
+        <div className="result result-error" style={{ marginBottom: "1rem" }}>
           <p className="result-message">
             Your Google session expired.{" "}
             <button
+              className="link-btn"
+              style={{ color: "inherit", fontWeight: 600 }}
               onClick={() => signIn("google")}
-              style={{
-                background: "none",
-                border: "none",
-                color: "inherit",
-                textDecoration: "underline",
-                cursor: "pointer",
-                fontWeight: 600,
-              }}
             >
               Sign in again
             </button>{" "}
@@ -454,18 +672,15 @@ function MainApp({ session }: { session: any }) {
 
       {/* Inline API error banner */}
       {errorMessage && (
-        <div
-          className="result result-error"
-          style={{ marginBottom: "1rem", marginTop: 0 }}
-        >
+        <div className="result result-error" style={{ marginBottom: "1rem" }}>
           <p className="result-message" style={{ fontWeight: 600 }}>
             {errorMessage.title}
           </p>
           {errorMessage.details && (
             <p
               style={{
-                fontSize: "0.8rem",
-                marginTop: "0.35rem",
+                fontSize: "0.78rem",
+                marginTop: "0.3rem",
                 color: "var(--text-muted)",
                 fontFamily: "var(--font-mono)",
                 wordBreak: "break-word",
@@ -477,97 +692,306 @@ function MainApp({ session }: { session: any }) {
         </div>
       )}
 
-      {/* Phase: Input */}
-      {state.phase === "input" && (
-        <div className="input-section">
-          <textarea
-            className="input-box"
-            placeholder='Try: "Every morning, email me a summary of my unread emails"'
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && input.trim()) {
-                handleSubmit(input);
-              }
-            }}
-          />
-          <div className="submit-row">
-            <button
-              className="btn btn-primary"
-              disabled={!input.trim()}
-              onClick={() => handleSubmit(input)}
-            >
-              ✨ Build Automation
+      {/* Tab: My Automations */}
+      {tab === "automations" ? (
+        <div className="section-block">
+          <div className="section-head">
+            <h2>My Automations ({savedAutomations.length})</h2>
+            <button className="btn btn-primary btn-sm" onClick={handleReset}>
+              + New Automation
             </button>
           </div>
-          <p className="hint-text">Try an example:</p>
-          <div className="templates">
-            {STARTER_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl}
-                className="template-chip"
-                onClick={() => setInput(tpl)}
-              >
-                {tpl}
+          {savedAutomations.length === 0 ? (
+            <div className="empty-state">
+              <div style={{ fontSize: "1.8rem" }}>✨</div>
+              <p>No automations yet. Build your first one from a sentence or a template.</p>
+              <button className="btn btn-primary" onClick={handleReset}>
+                Build an Automation
               </button>
-            ))}
-          </div>
+            </div>
+          ) : (
+            <div className="auto-grid">
+              {savedAutomations.map((item) => (
+                <SavedAutomationCard
+                  key={item.id}
+                  item={item}
+                  onOpen={() => handleOpenSaved(item)}
+                  onQuickRun={() => executeRun(item, true)}
+                  onDelete={() => handleDeleteSaved(item.id)}
+                />
+              ))}
+            </div>
+          )}
         </div>
-      )}
+      ) : (
+        <>
+          {/* Phase: Input / Homepage */}
+          {state.phase === "input" && (
+            <>
+              <div className="hero">
+                <div className="hero-badge">
+                  <span className="hero-dot" />
+                  <span>Connected to Google Workspace &amp; Gemini AI</span>
+                </div>
+                <h1>What do you want to automate today?</h1>
+                <p>
+                  Type or speak a task in plain English. Test safely with sample data,
+                  watch every step run live, and approve when ready.
+                </p>
+              </div>
 
-      {/* Phase: Loading */}
-      {state.phase === "loading" && (
-        <div className="loading">
-          <div className="spinner" />
-          <span>{loadingMessage}</span>
-        </div>
-      )}
+              {/* Glowing Composer */}
+              <div className="composer-card">
+                <textarea
+                  className="input-box"
+                  placeholder='Try: "Every morning at 8am, email me a concise AI summary of my unread emails"'
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && input.trim()) {
+                      handleSubmit(input);
+                    }
+                  }}
+                />
+                <div className="composer-footer">
+                  <div className="composer-left">
+                    <button
+                      type="button"
+                      className={`mic-btn ${isListening ? "listening" : ""}`}
+                      onClick={handleToggleVoice}
+                      title="Dictate your automation"
+                    >
+                      <span>{isListening ? "⏹" : "🎤"}</span>
+                      <span>{isListening ? "Listening..." : "Speak"}</span>
+                    </button>
+                    <span className="shortcut-hint">⌘ / Ctrl + Enter</span>
+                  </div>
+                  <button
+                    className="btn btn-primary"
+                    disabled={!input.trim()}
+                    onClick={() => handleSubmit(input)}
+                  >
+                    ✨ Build Automation
+                  </button>
+                </div>
+              </div>
 
-      {/* Phase: Clarification */}
-      {state.phase === "clarification" && (
-        <ClarificationPhase
-          state={state}
-          onAnswer={(answer) => handleSubmit(state.originalInput, answer)}
-          onBack={handleReset}
-        />
-      )}
+              {/* Recent saved automations strip */}
+              {savedAutomations.length > 0 && (
+                <div className="section-block">
+                  <div className="section-head">
+                    <h2>Your Automations</h2>
+                    <button
+                      className="link-btn"
+                      onClick={() => setTab("automations")}
+                    >
+                      View all ({savedAutomations.length}) →
+                    </button>
+                  </div>
+                  <div className="auto-grid">
+                    {savedAutomations.slice(0, 4).map((item) => (
+                      <SavedAutomationCard
+                        key={item.id}
+                        item={item}
+                        onOpen={() => handleOpenSaved(item)}
+                        onQuickRun={() => executeRun(item, true)}
+                        onDelete={() => handleDeleteSaved(item.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
 
-      {/* Phase: Preview */}
-      {state.phase === "preview" && (
-        <PreviewPhase
-          automation={state.automation}
-          userEmail={session.user?.email}
-          params={params}
-          onParamChange={(key, value) =>
-            setParams((prev) => ({ ...prev, [key]: value }))
-          }
-          onRefine={handleRefine}
-          onDryRun={handleDryRun}
-          onBack={handleReset}
-        />
-      )}
+              {/* Categorized Prompt Library */}
+              <div className="section-block">
+                <div className="section-head">
+                  <h2>Prompt Library ({filteredTemplates.length})</h2>
+                </div>
 
-      {/* Phase: Running */}
-      {state.phase === "running" && (
-        <div className="loading">
-          <div className="spinner" />
-          <span>Running automation...</span>
-        </div>
-      )}
+                <div className="library-controls">
+                  <div className="filter-pills">
+                    {TEMPLATE_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat.id}
+                        className={`filter-pill ${category === cat.id ? "active" : ""}`}
+                        onClick={() => setCategory(cat.id)}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    className="library-search"
+                    placeholder="Search prompts..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                </div>
 
-      {/* Phase: Result */}
-      {state.phase === "result" && (
-        <ResultPhase
-          automation={state.automation}
-          runResult={state.runResult}
-          onApprove={handleApprove}
-          onFixWithAI={handleFixWithAI}
-          onEdit={() =>
-            setState({ phase: "preview", automation: state.automation })
-          }
-          onReset={handleReset}
-        />
+                <div className="templates">
+                  {filteredTemplates.map((tpl) => (
+                    <div key={tpl.id} className="template-card">
+                      <div className="template-head">
+                        <span className="template-title">{tpl.title}</span>
+                        <span className="badge badge-muted">
+                          {tpl.trigger === "cron" ? "Scheduled" : "Manual"}
+                        </span>
+                      </div>
+                      <p className="template-prompt">{tpl.prompt}</p>
+                      <div className="template-foot">
+                        <div className="connector-row">
+                          {tpl.connectors.map((c) => (
+                            <span key={c} className={`flow-connector connector-${c}`}>
+                              {formatConnectorLabel(c)}
+                            </span>
+                          ))}
+                        </div>
+                        <div style={{ display: "inline-flex", gap: "0.35rem" }}>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            onClick={() => {
+                              setInput(tpl.prompt);
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                            }}
+                          >
+                            Use
+                          </button>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              setInput(tpl.prompt);
+                              handleSubmit(tpl.prompt);
+                            }}
+                          >
+                            Build →
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Phase: Loading */}
+          {state.phase === "loading" && (
+            <div className="loading">
+              <div className="spinner" />
+              <span>{loadingMessage}</span>
+            </div>
+          )}
+
+          {/* Phase: Clarification */}
+          {state.phase === "clarification" && (
+            <ClarificationPhase
+              state={state}
+              onAnswer={(answer) => handleSubmit(state.originalInput, answer)}
+              onBack={handleReset}
+            />
+          )}
+
+          {/* Phase: Preview */}
+          {state.phase === "preview" && (
+            <PreviewPhase
+              automation={state.automation}
+              userEmail={session.user?.email}
+              params={params}
+              onParamChange={(key, value) =>
+                setParams((prev) => ({ ...prev, [key]: value }))
+              }
+              onRefine={handleRefine}
+              onDryRun={() => executeRun(state.automation, true)}
+              onBack={handleReset}
+            />
+          )}
+
+          {/* Phase: Running */}
+          {state.phase === "running" && (
+            <div className="loading">
+              <div className="spinner" />
+              <span>Executing workflow steps...</span>
+            </div>
+          )}
+
+          {/* Phase: Result with live animated Execution Trace + Smart Cards */}
+          {state.phase === "result" && (
+            <ResultView
+              title={state.automation.title}
+              runResult={state.runResult}
+              onApprove={() => executeRun(state.automation, false)}
+              onFixWithAI={handleFixWithAI}
+              onEdit={() =>
+                setState({ phase: "preview", automation: state.automation })
+              }
+              onReset={handleReset}
+            />
+          )}
+        </>
       )}
+    </div>
+  );
+}
+
+// ─── Saved Automation Card ────────────────────────────────────
+
+function SavedAutomationCard({
+  item,
+  onOpen,
+  onQuickRun,
+  onDelete,
+}: {
+  item: SavedAutomation;
+  onOpen: () => void;
+  onQuickRun: () => void;
+  onDelete: () => void;
+}) {
+  const connectors = getUniqueConnectors(item.blueprint);
+  const badgeClass =
+    item.status === "active"
+      ? "badge-success"
+      : item.status === "tested"
+      ? "badge-dry-run"
+      : item.status === "error"
+      ? "badge-error"
+      : "badge-muted";
+  const badgeLabel =
+    item.status === "active"
+      ? "Live"
+      : item.status === "tested"
+      ? "Tested"
+      : item.status === "error"
+      ? "Needs fix"
+      : "Draft";
+
+  return (
+    <div className="auto-card">
+      <div className="auto-card-top">
+        <span className="auto-card-title">{item.title}</span>
+        <span className={`badge ${badgeClass}`}>{badgeLabel}</span>
+      </div>
+      <p className="auto-card-desc">{item.description}</p>
+      <div className="auto-card-meta">
+        {connectors.map((c) => (
+          <span key={c} className={`flow-connector connector-${c}`}>
+            {formatConnectorLabel(c)}
+          </span>
+        ))}
+        <span>· {formatRelativeTime(item.lastRunAt)}</span>
+        {item.runCount > 0 && <span>· {item.runCount} run{item.runCount === 1 ? "" : "s"}</span>}
+      </div>
+      <div className="auto-card-actions">
+        <button className="btn btn-primary btn-sm" onClick={onQuickRun}>
+          ▶ Test
+        </button>
+        <button className="btn btn-outline btn-sm" onClick={onOpen}>
+          Open
+        </button>
+        <button className="btn btn-danger btn-sm" onClick={onDelete}>
+          Delete
+        </button>
+      </div>
     </div>
   );
 }
@@ -593,9 +1017,8 @@ function ClarificationPhase({
           {state.options.map((opt) => (
             <button
               key={opt}
-              className="btn btn-outline"
+              className="btn btn-outline btn-sm"
               onClick={() => onAnswer(opt)}
-              style={{ fontSize: "0.85rem" }}
             >
               {opt}
             </button>
@@ -621,7 +1044,7 @@ function ClarificationPhase({
         </button>
       </div>
       <div style={{ marginTop: "0.75rem" }}>
-        <button className="btn btn-outline" onClick={onBack} style={{ fontSize: "0.8rem" }}>
+        <button className="btn btn-outline btn-sm" onClick={onBack}>
           ← Start over
         </button>
       </div>
@@ -656,7 +1079,7 @@ function PreviewPhase({
   const editablePlaceholders = allPlaceholders.filter(
     (key) => !(key === "user_email" && userEmail)
   );
-  const actions: Array<{ connector: string; operation: string; params?: Record<string, string> }> =
+  const actions: Array<{ connector: string; operation: string }> =
     Array.isArray(automation.blueprint?.actions) ? automation.blueprint.actions : [];
   const hasSideEffects = actions.some((a) => SIDE_EFFECT_OPS.has(a.operation));
 
@@ -674,11 +1097,11 @@ function PreviewPhase({
             Trigger:{" "}
           </strong>
           <span style={{ fontSize: "0.85rem" }}>
-            {automation.blueprint.trigger.type === "manual"
+            {automation.blueprint?.trigger?.type === "manual"
               ? "Manual (run on demand)"
-              : automation.blueprint.trigger.type === "cron"
+              : automation.blueprint?.trigger?.type === "cron"
               ? `Scheduled: ${automation.blueprint.trigger.humanReadable} (manual run enabled in V0)`
-              : `Webhook: ${automation.blueprint.trigger.event} (manual run enabled in V0)`}
+              : `Webhook: ${automation.blueprint?.trigger?.event} (manual run enabled in V0)`}
           </span>
         </div>
 
@@ -793,97 +1216,11 @@ function PreviewPhase({
 
       <div className="submit-row">
         <button className="btn btn-outline" onClick={onBack}>
-          ← Start over
+          ← Home
         </button>
         <button className="btn btn-primary" onClick={onDryRun}>
           ▶ Test with Sample Data
         </button>
-      </div>
-    </>
-  );
-}
-
-// ─── Result Phase ─────────────────────────────────────────────
-
-function ResultPhase({
-  automation,
-  runResult,
-  onApprove,
-  onFixWithAI,
-  onEdit,
-  onReset,
-}: {
-  automation: AutomationPayload;
-  runResult: any;
-  onApprove: () => void;
-  onFixWithAI: () => void;
-  onEdit: () => void;
-  onReset: () => void;
-}) {
-  const isSuccess = runResult.success;
-
-  return (
-    <>
-      <div className="card">
-        <div className="card-header">
-          <span className="card-title">{automation.title}</span>
-          <span
-            className={`badge ${
-              runResult.dryRun
-                ? "badge-dry-run"
-                : isSuccess
-                ? "badge-success"
-                : "badge-error"
-            }`}
-          >
-            {runResult.dryRun ? "Dry Run" : isSuccess ? "Live Run" : "Error"}
-          </span>
-        </div>
-
-        <div
-          className={`result ${isSuccess ? "result-success" : "result-error"}`}
-        >
-          <p className="result-message">{runResult.message}</p>
-          {runResult.data && (
-            <pre
-              className="code-block"
-              style={{ marginTop: "0.75rem", maxHeight: "260px" }}
-            >
-              <code>{JSON.stringify(runResult.data, null, 2)}</code>
-            </pre>
-          )}
-        </div>
-
-        {runResult.durationMs !== undefined && (
-          <p
-            style={{
-              fontSize: "0.75rem",
-              color: "var(--text-muted)",
-              marginTop: "0.5rem",
-            }}
-          >
-            Completed in {runResult.durationMs}ms
-          </p>
-        )}
-      </div>
-
-      <div className="submit-row">
-        <button className="btn btn-outline" onClick={onReset}>
-          ← New Automation
-        </button>
-        <button className="btn btn-outline" onClick={onEdit}>
-          Edit
-        </button>
-        {!isSuccess && (
-          <button className="btn btn-primary" onClick={onFixWithAI}>
-            ✨ Fix with AI
-          </button>
-        )}
-        {runResult.dryRun && isSuccess && (
-          <button className="btn btn-success" onClick={onApprove}>
-            ✅ Approve &amp; Run for Real
-          </button>
-        )}
       </div>
     </>
   );

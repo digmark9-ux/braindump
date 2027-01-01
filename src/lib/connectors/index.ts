@@ -9,6 +9,7 @@ import { createGmailHelpers, GmailHelpers } from "./gmail";
 import { createSheetsHelpers, SheetsHelpers } from "./sheets";
 import { createCalendarHelpers, CalendarHelpers } from "./calendar";
 import { createAIHelpers, AIHelpers } from "./ai";
+import { TraceCollector } from "./trace";
 
 export interface AutomationContext {
   accessToken: string;
@@ -32,16 +33,22 @@ export interface AutomationResult {
 export function buildContext(
   accessToken: string,
   params: Record<string, string>,
-  dryRun: boolean = false
+  dryRun: boolean = false,
+  trace?: TraceCollector
 ): AutomationContext {
+  const gmail = createGmailHelpers(accessToken, dryRun);
+  const sheets = createSheetsHelpers(accessToken, dryRun);
+  const calendar = createCalendarHelpers(accessToken, dryRun);
+  const ai = createAIHelpers(dryRun);
+
   return {
     accessToken,
     params,
     dryRun,
-    gmail: createGmailHelpers(accessToken, dryRun),
-    sheets: createSheetsHelpers(accessToken, dryRun),
-    calendar: createCalendarHelpers(accessToken, dryRun),
-    ai: createAIHelpers(dryRun),
+    gmail: trace ? trace.wrap("gmail", gmail) : gmail,
+    sheets: trace ? trace.wrap("google_sheets", sheets) : sheets,
+    calendar: trace ? trace.wrap("google_calendar", calendar) : calendar,
+    ai: trace ? trace.wrap("ai", ai) : ai,
   };
 }
 
@@ -50,3 +57,5 @@ export type { GmailHelpers, EmailSummary, EmailDetail, DraftOptions } from "./gm
 export type { SheetsHelpers } from "./sheets";
 export type { CalendarHelpers, CalendarEvent } from "./calendar";
 export type { AIHelpers } from "./ai";
+export { TraceCollector } from "./trace";
+export type { TraceStep } from "./trace";

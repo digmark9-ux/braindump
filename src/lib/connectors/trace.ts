@@ -1,0 +1,150 @@
+/**
+ * Execution Trace Collector
+ * ─────────────────────────
+ * Records real connector method calls during an automation run (both dry-run
+ * and live) so the UI can animate a genuine step-by-step execution trace with
+ * actual durations and summaries.
+ */
+
+export interface TraceStep {
+  id: number;
+  connector: "gmail" | "google_sheets" | "google_calendar" | "ai";
+  operation: string;
+  label: string;
+  status: "success" | "error";
+  durationMs: number;
+  detail?: string;
+}
+
+const MAX_TRACE_STEPS = 40;
+
+const OP_LABELS: Record<string, string> = {
+  "gmail.sendEmail": "Send Email",
+  "gmail.createDraft": "Create Draft Reply",
+  "gmail.getEmail": "Read Email Body",
+  "gmail.searchEmails": "Search Emails",
+  "gmail.listRecent": "List Recent Emails",
+  "gmail.archiveEmail": "Archive Email",
+  "gmail.labelEmail": "Label Email",
+  "google_sheets.readRows": "Read Sheet Rows",
+  "google_sheets.appendRow": "Append Sheet Row",
+  "google_sheets.readCell": "Read Sheet Cell",
+  "google_sheets.updateCell": "Update Sheet Cell",
+  "google_sheets.createSheet": "Create Spreadsheet",
+  "google_calendar.createEvent": "Create Calendar Event",
+  "google_calendar.listEvents": "List Calendar Events",
+  "google_calendar.deleteEvent": "Delete Calendar Event",
+  "google_calendar.updateEvent": "Update Calendar Event",
+  "ai.generate": "Generate with AI",
+  "ai.generateReply": "Draft Reply with AI",
+  "ai.extractJSON": "Extract JSON with AI",
+};
+
+function summarizeDetail(key: string, args: unknown[], result: unknown): string | undefined {
+  if (key === "gmail.searchEmails") {
+    const count = Array.isArray(result) ? result.length : 0;
+    const q = typeof args[0] === "string" ? args[0] : "";
+    return `${count} match${count === 1 ? "" : "es"}${q ? ` for "${q.slice(0, 40)}"` : ""}`;
+  }
+  if (key === "gmail.listRecent") {
+    const count = Array.isArray(result) ? result.length : 0;
+    return `Fetched ${count} email${count === 1 ? "" : "s"}`;
+  }
+  if (key === "gmail.getEmail" && result && typeof result === "object") {
+    const subject = (result as { subject?: string }).subject;
+    return subject ? `"${subject.slice(0, 48)}"` : "Loaded full body";
+  }
+  if (key === "gmail.createDraft" || key === "gmail.sendEmail") {
+    const to = typeof args[0] === "string" ? args[0] : "";
+    const subject = typeof args[1] === "string" ? args[1] : "";
+    return `To ${to.slice(0, 32)}${subject ? ` · "${subject.slice(0, 32)}"` : ""}`;
+  }
+  if (key === "google_calendar.listEvents") {
+    const count = Array.isArray(result) ? result.length : 0;
+    return `${count} event${count === 1 ? "" : "s"} found`;
+  }
+  if (key === "google_calendar.createEvent" && args[0] && typeof args[0] === "object") {
+    const summary = (args[0] as { summary?: string }).summary;
+    return summary ? `"${summary.slice(0, 48)}"` : "Created event";
+  }
+  if (key === "google_sheets.createSheet") {
+    return typeof args[0] === "string" ? `"${args[0].slice(0, 40)}"` : "Created sheet";
+  }
+  if (key === "google_sheets.readRows") {
+    const rows = Array.isArray(result) ? result.length : 0;
+    return `${rows} row${rows === 1 ? "" : "s"} read`;
+  }
+  if (key === "ai.generateReply" && args[0] && typeof args[0] === "object") {
+    const subject = (args[0] as { subject?: string }).subject;
+    return subject ? `Replied to "${subject.slice(0, 42)}"` : "Drafted reply";
+  }
+  if (key === "ai.generate") {
+    const len = typeof result === "string" ? result.length : 0;
+    return `${len} chars generated`;
+  }
+  if (key === "ai.extractJSON") {
+    return "Structured JSON extracted";
+  }
+  return undefined;
+}
+
+export class TraceCollector {
+  private steps: TraceStep[] = [];
+  private nextId = 1;
+
+  wrap<T extends object>(
+    connector: TraceStep["connector"],
+    helpers: T
+  ): T {
+    const collector = this;
+    const wrapped: Record<string, unknown> = {};
+
+    for (const [opName, fn] of Object.entries(helpers)) {
+      if (typeof fn !== "function") {
+        wrapped[opName] = fn;
+        continue;
+      }
+
+      wrapped[opName] = async (...args: unknown[]) => {
+        const key = `${connector}.${opName}`;
+        const label = OP_LABELS[key] ?? opName;
+        const start = Date.now();
+        try {
+          const result = await (fn as (...a: unknown[]) => Promise<unknown>)(...args);
+          if (collector.steps.length < MAX_TRACE_STEPS) {
+            collector.steps.push({
+              id: collector.nextId++,
+              connector,
+              operation: opName,
+              label,
+              status: "success",
+              durationMs: Date.now() - start,
+              detail: summarizeDetail(key, args, result),
+            });
+          }
+          return result;
+        } catch (err) {
+          if (collector.steps.length < MAX_TRACE_STEPS) {
+            const msg = err instanceof Error ? err.message : String(err);
+            collector.steps.push({
+              id: collector.nextId++,
+              connector,
+              operation: opName,
+              label,
+              status: "error",
+              durationMs: Date.now() - start,
+              detail: msg.slice(0, 120),
+            });
+          }
+          throw err;
+        }
+      };
+    }
+
+    return wrapped as T;
+  }
+
+  getSteps(): TraceStep[] {
+    return this.steps;
+  }
+}

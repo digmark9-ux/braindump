@@ -13,7 +13,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { verifyAutomationToken } from "@/lib/automation-token";
-import { buildContext } from "@/lib/connectors";
+import { buildContext, TraceCollector } from "@/lib/connectors";
 import { executeScript } from "@/lib/sandbox/execute";
 
 export const dynamic = "force-dynamic";
@@ -71,17 +71,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Automation not found" }, { status: 404 });
     }
 
-    // Build the execution context (auto-fill signed-in user's email)
+    // Build the execution context (auto-fill signed-in user's email + live trace)
     const resolvedParams: Record<string, string> = { ...(params || {}) };
     if (!resolvedParams.user_email && session.user?.email) {
       resolvedParams.user_email = session.user.email;
     }
-    const context = buildContext(session.accessToken, resolvedParams, dryRun);
+    const trace = new TraceCollector();
+    const context = buildContext(session.accessToken, resolvedParams, dryRun, trace);
 
     // Execute the script
     const startTime = Date.now();
     const result = await executeScript(code, context);
     const durationMs = Date.now() - startTime;
+    const steps = trace.getSteps();
 
     // Log the run if this automation is persisted in the DB
     let runId = `run-${Date.now()}`;
@@ -91,7 +93,7 @@ export async function POST(req: NextRequest) {
           data: {
             automationId: persistedId,
             status: dryRun ? "dry_run" : result.success ? "success" : "error",
-            output: JSON.stringify(result),
+            output: JSON.stringify({ ...result, trace: steps }),
             error: result.success ? null : result.message,
             durationMs,
           },
@@ -114,6 +116,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       runId,
       ...result,
+      trace: steps,
       durationMs,
       dryRun,
     });
