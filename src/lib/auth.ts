@@ -1,13 +1,7 @@
-/**
- * NextAuth Options (shared between route handler and API routes)
- */
-
 import { type NextAuthOptions } from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
-import { prisma } from "@/lib/db";
 
 export const authOptions: NextAuthOptions = {
-
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID!,
