@@ -16,12 +16,20 @@ export type BlueprintResponse =
 
 export type ExecutionMode = "task" | "automation";
 
+export interface BlueprintInput {
+  key: string;
+  label: string;
+  description: string;
+  example?: string;
+}
+
 export interface Blueprint {
   mode?: ExecutionMode;
   title: string;
   description: string;
   trigger: Trigger;
   actions: Action[];
+  inputs?: BlueprintInput[];
 }
 
 export function inferExecutionMode(blueprint?: {
@@ -134,13 +142,15 @@ ${Object.entries(CONNECTOR_ACTIONS)
 4. If the request is ambiguous or missing critical info, output a clarification question instead.
 5. Be conservative — if you're not sure, ask. One good question is better than a wrong workflow.
 6. For cron schedules, use standard cron syntax and also provide a human-readable description.
-7. Only use {{placeholder}} strings for values that are truly required and cannot be inferred or derived at runtime:
+7. Only use {{placeholder}} strings for values that the **USER** genuinely needs to type in before running — NEVER for outputs of an earlier step:
    - When the user says "email me", "send me", or "my email", ALWAYS use "{{user_email}}" (the app auto-fills it from their signed-in Google account without asking).
+   - NEVER use placeholders like \`{{email_id}}\`, \`{{get_email}}\`, \`{{message_id}}\`, \`{{classification}}\`, \`{{category}}\`, \`{{label_id}}\`, \`{{summary}}\`, \`{{draft_body}}\`, or \`{{spreadsheet_id}}\` (when creating a new sheet). Instead describe where the value comes from in plain text (e.g. \`"each email's id from step 1"\` or \`"category returned by ai.classify_email"\`).
    - For email reply drafts, NEVER use placeholders for recipient, subject, or body — derive them from each email and use ai.generate_reply.
    - For summarizing, analyzing, classifying, translating, or extracting fields/action items from emails/events/rows, include an ai step instead of asking the user for text.
    - When the user asks to "delete" or "remove" emails, ALWAYS use \`gmail.trash_email\` (safe, recoverable Gmail Trash — never permanent delete).
    - When applying a custom Gmail label by name, use \`gmail.ensure_label\` first and pass its returned \`id\` to \`gmail.label_email\`.
    - Cap batch email/reply processing to a small number (default max 5) so runs stay fast.
+   - Whenever you DO include a \`{{placeholder}}\` (other than \`{{user_email}}\`), add a matching entry in \`inputs\` with a friendly \`label\`, plain-English \`description\`, and realistic \`example\`.
 
 ## Output Format
 
@@ -157,6 +167,14 @@ If you CAN build it, output:
         "connector": "gmail" | "google_sheets" | "google_calendar" | "ai",
         "operation": "one of the listed operations",
         "params": { "key": "value or {{placeholder}}" }
+      }
+    ],
+    "inputs": [
+      {
+        "key": "placeholder_name",
+        "label": "Short friendly question or label",
+        "description": "One sentence explaining what to type",
+        "example": "e.g. realistic value"
       }
     ]
   }
@@ -179,6 +197,9 @@ User: "Every morning email me a summary of my unread emails"
 
 User: "Create draft replies for my latest unread emails"
 → Blueprint with mode: "task", trigger: { "type": "manual" }, actions: gmail.search_emails (q: "is:unread -from:noreply -from:no-reply", maxResults: "5") → gmail.get_email → ai.generate_reply → gmail.create_draft (threaded reply; no recipient/subject/body placeholders)
+
+User: "Classify my 5 latest unread emails and apply matching Gmail labels"
+→ Blueprint with mode: "task", trigger: { "type": "manual" }, actions: gmail.search_emails (query: "is:unread", maxResults: "5") → gmail.get_email (id: "from search results") → ai.classify_email (categories: "Finance, Meetings, Newsletters, Urgent, Travel, Updates") → gmail.ensure_label (name: "category from ai.classify_email") → gmail.label_email (messageId: "from search results", labelIds: "id from ensure_label"), inputs: [] (ZERO placeholders!)
 
 User: "keep my inbox clean"
 → Clarification: "What do you mean by clean? I can archive old emails, label newsletters, or draft replies to unread ones. Which would you like?"

@@ -131,11 +131,243 @@ function extractPlaceholders(blueprint: any): string[] {
   return Array.from(found);
 }
 
+/**
+ * Only ask the user for placeholders that the generated script actually reads
+ * from `context.params` — this hides accidental internal runtime placeholders
+ * like `{{get_email}}`, `{{email_id}}`, or `{{classification}}` produced by
+ * earlier workflow steps.
+ */
+function isPlaceholderUsedInCode(key: string, code: string): boolean {
+  if (!code) return true;
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const dotOrBracket = new RegExp(
+    `\\bparams\\s*(?:\\.\\s*${escaped}|\\[\\s*['"]${escaped}['"]\\s*\\])\\b`
+  );
+  if (dotOrBracket.test(code)) return true;
+  const destructured = new RegExp(`\\{[^}]*\\b${escaped}\\b[^}]*\\}\\s*=\\s*(?:context\\.)?params\\b`);
+  return destructured.test(code);
+}
+
+const RUNTIME_STEP_KEYS = new Set([
+  "get_email",
+  "email_id",
+  "message_id",
+  "thread_id",
+  "classification",
+  "category",
+  "label_id",
+  "label_ids",
+  "ai_result",
+  "ai_reply",
+  "draft_body",
+  "summary_result",
+  "extracted_json",
+  "action_items",
+  "free_slots",
+]);
+
+function filterUserPlaceholders(blueprint: any, code: string): string[] {
+  const declaredInputs = new Set<string>(
+    Array.isArray(blueprint?.inputs)
+      ? blueprint.inputs.map((inp: any) => String(inp?.key || "")).filter(Boolean)
+      : []
+  );
+  return extractPlaceholders(blueprint).filter((key) => {
+    if (key === "user_email") return true;
+    if (declaredInputs.has(key)) return true;
+    if (RUNTIME_STEP_KEYS.has(key.toLowerCase())) return false;
+    return isPlaceholderUsedInCode(key, code);
+  });
+}
+
+const FRIENDLY_OP_LABELS: Record<string, string> = {
+  search_emails: "Find matching emails",
+  list_recent: "List recent emails",
+  get_email: "Read full email",
+  send_email: "Send email",
+  create_draft: "Save draft reply",
+  forward_email: "Forward email",
+  archive_email: "Archive email",
+  unarchive_email: "Restore email to Inbox",
+  trash_email: "Move email to Trash (recoverable)",
+  untrash_email: "Restore email from Trash",
+  mark_read: "Mark email as read",
+  mark_unread: "Mark email as unread",
+  star_email: "Star email",
+  unstar_email: "Remove star",
+  list_labels: "List Gmail labels",
+  ensure_label: "Find or create Gmail label",
+  label_email: "Apply Gmail label",
+  classify_email: "Sort email into a category with AI",
+  generate_reply: "Write a reply with AI",
+  extract_action_items: "Pull out to-dos & deadlines with AI",
+  extract_json: "Pull out structured details with AI",
+  summarize: "Summarize with AI",
+  translate: "Translate with AI",
+  generate: "Process with AI",
+  create_event: "Add Calendar event",
+  list_events: "Check Calendar events",
+  find_free_slots: "Find open meeting times",
+  delete_event: "Delete Calendar event",
+  update_event: "Update Calendar event",
+  read_rows: "Read Google Sheet rows",
+  append_row: "Add a row to Google Sheet",
+  read_cell: "Read a Sheet cell",
+  update_cell: "Update a Sheet cell",
+  create_sheet: "Create a new Google Sheet",
+  list_tabs: "List tabs in Google Sheet",
+};
+
 function formatOperationLabel(op: string): string {
+  if (FRIENDLY_OP_LABELS[op]) return FRIENDLY_OP_LABELS[op];
   return op
     .split("_")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+const FRIENDLY_PARAM_INFO: Record<
+  string,
+  { label: string; description: string; example: string }
+> = {
+  recipient_email: {
+    label: "Who should receive this email?",
+    description: "The email address to send the message to.",
+    example: "alex@company.com",
+  },
+  to: {
+    label: "Recipient email address",
+    description: "Who should receive this email.",
+    example: "alex@company.com",
+  },
+  forward_to: {
+    label: "Who should I forward this to?",
+    description: "The email address to forward matching emails to.",
+    example: "team@company.com",
+  },
+  sender: {
+    label: "From which sender?",
+    description: "Name or email address to filter messages from.",
+    example: "sarah@company.com",
+  },
+  spreadsheet_id: {
+    label: "Which Google Sheet?",
+    description: "Paste the Sheet ID from its URL (between /d/ and /edit).",
+    example: "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+  },
+  sheet_name: {
+    label: "Which tab name in the Sheet?",
+    description: "Usually Sheet1 unless you renamed the tab.",
+    example: "Sheet1",
+  },
+  query: {
+    label: "Which emails should I look for?",
+    description: "Use plain words or Gmail search filters (like is:unread).",
+    example: "is:unread invoice",
+  },
+  search_query: {
+    label: "Which emails should I look for?",
+    description: "Use plain words or Gmail search filters (like is:unread).",
+    example: "is:unread from:newsletter",
+  },
+  label: {
+    label: "Gmail label name",
+    description: "Folder/label to apply (created automatically if missing).",
+    example: "Finance",
+  },
+  label_name: {
+    label: "Gmail label name",
+    description: "Folder/label to apply (created automatically if missing).",
+    example: "Finance",
+  },
+  categories: {
+    label: "Labels / categories to sort into",
+    description: "Comma-separated list of folder names AI can choose from.",
+    example: "Finance, Meetings, Newsletters, Urgent",
+  },
+  target_language: {
+    label: "Language to translate into",
+    description: "Which language you want the email written in.",
+    example: "Hindi",
+  },
+  language: {
+    label: "Language to translate into",
+    description: "Which language you want the output written in.",
+    example: "Hindi",
+  },
+  max_results: {
+    label: "How many emails to check?",
+    description: "A small number keeps runs fast (recommended: 3 to 5).",
+    example: "5",
+  },
+  subject: {
+    label: "Email subject line",
+    description: "Title shown in the recipient's inbox.",
+    example: "Weekly Summary",
+  },
+  note: {
+    label: "Optional note to include",
+    description: "A short intro message added above the forwarded email.",
+    example: "FYI — sharing this invoice with you.",
+  },
+  event_title: {
+    label: "Calendar event title",
+    description: "What the meeting or reminder should be called.",
+    example: "Q1 Roadmap Sync",
+  },
+  duration: {
+    label: "Meeting length (minutes)",
+    description: "How long each open slot or event should be.",
+    example: "30",
+  },
+};
+
+function describeParameter(
+  key: string,
+  blueprint: any
+): { label: string; description: string; example: string } {
+  const fromBlueprint = Array.isArray(blueprint?.inputs)
+    ? blueprint.inputs.find((inp: any) => inp?.key === key)
+    : null;
+  if (fromBlueprint?.label) {
+    return {
+      label: String(fromBlueprint.label),
+      description: String(fromBlueprint.description || ""),
+      example: String(fromBlueprint.example || `Enter ${formatOperationLabel(key).toLowerCase()}`),
+    };
+  }
+
+  const known = FRIENDLY_PARAM_INFO[key.toLowerCase()];
+  if (known) return known;
+
+  // Fallback: explain which step actually uses this placeholder
+  const actions: Array<{ operation?: string; params?: Record<string, unknown> }> =
+    Array.isArray(blueprint?.actions) ? blueprint.actions : [];
+  const token = `{{${key}}}`;
+  for (let i = 0; i < actions.length; i++) {
+    const p = actions[i]?.params ?? {};
+    for (const [field, val] of Object.entries(p)) {
+      if (typeof val === "string" && val.includes(token)) {
+        return {
+          label: key
+            .split("_")
+            .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+            .join(" "),
+          description: `Used in step ${i + 1} (${formatOperationLabel(
+            actions[i].operation || "step"
+          )}) for "${field.replace(/_/g, " ")}".`,
+          example: `e.g. your ${key.replace(/_/g, " ")}`,
+        };
+      }
+    }
+  }
+
+  const readable = key.replace(/_/g, " ");
+  return {
+    label: readable.charAt(0).toUpperCase() + readable.slice(1),
+    description: "Value passed in when you run this live.",
+    example: `Enter ${readable}`,
+  };
 }
 
 function formatConnectorLabel(connector: string): string {
@@ -1869,7 +2101,7 @@ function PreviewPhase({
   const [refinement, setRefinement] = useState("");
 
   const mode = getItemMode(automation);
-  const allPlaceholders = extractPlaceholders(automation.blueprint);
+  const allPlaceholders = filterUserPlaceholders(automation.blueprint, automation.code);
   const usesAutoEmail = allPlaceholders.includes("user_email") && Boolean(userEmail);
   const editablePlaceholders = allPlaceholders.filter(
     (key) => !(key === "user_email" && userEmail)
@@ -1934,30 +2166,57 @@ function PreviewPhase({
             <strong
               style={{
                 display: "block",
-                fontSize: "0.82rem",
-                color: "var(--text-muted)",
-                marginBottom: "0.5rem",
+                fontSize: "0.85rem",
+                color: "var(--text)",
+                marginBottom: "0.15rem",
               }}
             >
-              Parameters (for live run):
+              A couple quick details before running live
             </strong>
-            <div style={{ display: "grid", gap: "0.6rem" }}>
-              {editablePlaceholders.map((key) => (
-                <div key={key}>
-                  <label className="param-label" htmlFor={`param-${key}`}>
-                    {formatOperationLabel(key)}
-                  </label>
-                  <div className="clarification-input">
-                    <input
-                      id={`param-${key}`}
-                      type="text"
-                      placeholder={`Enter ${key}`}
-                      value={params[key] ?? ""}
-                      onChange={(e) => onParamChange(key, e.target.value)}
-                    />
+            <p
+              style={{
+                fontSize: "0.78rem",
+                color: "var(--text-muted)",
+                marginBottom: "0.65rem",
+              }}
+            >
+              Preview uses sample data — fill these in only when you&apos;re ready to run for real.
+            </p>
+            <div style={{ display: "grid", gap: "0.75rem" }}>
+              {editablePlaceholders.map((key) => {
+                const info = describeParameter(key, automation.blueprint);
+                return (
+                  <div key={key}>
+                    <label
+                      className="param-label"
+                      htmlFor={`param-${key}`}
+                      style={{ fontWeight: 600, color: "var(--text)", fontSize: "0.83rem" }}
+                    >
+                      {info.label}
+                    </label>
+                    {info.description && (
+                      <p
+                        style={{
+                          fontSize: "0.76rem",
+                          color: "var(--text-muted)",
+                          margin: "0.1rem 0 0.35rem",
+                        }}
+                      >
+                        {info.description}
+                      </p>
+                    )}
+                    <div className="clarification-input">
+                      <input
+                        id={`param-${key}`}
+                        type="text"
+                        placeholder={info.example}
+                        value={params[key] ?? ""}
+                        onChange={(e) => onParamChange(key, e.target.value)}
+                      />
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
