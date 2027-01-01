@@ -23,6 +23,16 @@ export const TEMPLATE_CATEGORIES: Array<{ id: TemplateCategory; label: string }>
 export const PROMPT_TEMPLATES: PromptTemplate[] = [
   // ─── Inbox ───────────────────────────────────────────────────
   {
+    id: "seed-demo-inbox",
+    title: "Seed Diverse Demo Inbox (8 Emails)",
+    prompt:
+      "Send 8 diverse, realistic dummy emails to me with full multi-line bodies: (1) a client question from Sarah Chen asking if Friday's launch copy is ready before Thursday noon, (2) Invoice #1042 from Acme Design for $1,250 USD due Jan 12 with wire details, (3) an urgent escalation about checkout latency spikes affecting mobile users needing an immediate check, (4) a meeting request from Priya proposing Tue 2pm or Wed 11am for a Q1 roadmap sync, (5) a weekly tech newsletter 'AI Dispatch #48' with an unsubscribe link, (6) a recruiter outreach from Jordan at Linear for a Product Engineer role, (7) an airline booking confirmation receipt (Flight 6E-204, BLR to DEL on Jan 18, ₹6,450), and (8) a detailed 3-paragraph project status update with 3 clear action items and owners.",
+    category: "inbox",
+    connectors: ["gmail"],
+    trigger: "manual",
+    highlight: true,
+  },
+  {
     id: "unread-ai-digest",
     title: "Morning Unread Digest",
     prompt: "Every morning at 8am, email me a concise AI summary of my unread emails grouped by priority",

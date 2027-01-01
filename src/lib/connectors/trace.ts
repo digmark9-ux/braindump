@@ -57,7 +57,7 @@ function summarizeDetail(key: string, args: unknown[], result: unknown): string 
   if (key === "gmail.createDraft" || key === "gmail.sendEmail") {
     const to = typeof args[0] === "string" ? args[0] : "";
     const subject = typeof args[1] === "string" ? args[1] : "";
-    return `To ${to.slice(0, 32)}${subject ? ` · "${subject.slice(0, 32)}"` : ""}`;
+    return `To ${to.slice(0, 40)}${subject ? ` · "${subject.slice(0, 64)}"` : ""}`;
   }
   if (key === "google_calendar.listEvents") {
     const count = Array.isArray(result) ? result.length : 0;
