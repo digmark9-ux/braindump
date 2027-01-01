@@ -12,6 +12,7 @@ const CONNECTOR_LABELS: Record<string, string> = {
 
 interface ResultViewProps {
   title: string;
+  mode?: "task" | "automation";
   runResult: {
     success: boolean;
     message: string;
@@ -376,6 +377,7 @@ function SmartDataPreview({ data, depth = 0 }: { data: unknown; depth?: number }
 
 export default function ResultView({
   title,
+  mode = "task",
   runResult,
   onApprove,
   onFixWithAI,
@@ -412,17 +414,22 @@ export default function ResultView({
       <div className="card">
         <div className="card-header">
           <span className="card-title">{title}</span>
-          <span
-            className={`badge ${
-              runResult.dryRun
-                ? "badge-dry-run"
-                : isSuccess
-                ? "badge-success"
-                : "badge-error"
-            }`}
-          >
-            {runResult.dryRun ? "Dry Run" : isSuccess ? "Live Run" : "Error"}
-          </span>
+          <div style={{ display: "inline-flex", gap: "0.35rem", alignItems: "center" }}>
+            <span className={`badge ${mode === "automation" ? "badge-automation" : "badge-task"}`}>
+              {mode === "automation" ? "Automation" : "Task"}
+            </span>
+            <span
+              className={`badge ${
+                runResult.dryRun
+                  ? "badge-dry-run"
+                  : isSuccess
+                  ? "badge-success"
+                  : "badge-error"
+              }`}
+            >
+              {runResult.dryRun ? "Preview" : isSuccess ? "Completed" : "Error"}
+            </span>
+          </div>
         </div>
 
         <div className={`result ${isSuccess ? "result-success" : "result-error"}`}>
@@ -504,7 +511,7 @@ export default function ResultView({
         )}
         {runResult.dryRun && isSuccess && (
           <button className="btn btn-success" onClick={onApprove}>
-            ✅ Approve &amp; Run for Real
+            {mode === "automation" ? "✅ Approve & Run Live" : "✅ Run Task Now"}
           </button>
         )}
       </div>

@@ -14,11 +14,27 @@ export type BlueprintResponse =
   | { kind: "blueprint"; blueprint: Blueprint }
   | { kind: "clarification"; question: string; options?: string[] };
 
+export type ExecutionMode = "task" | "automation";
+
 export interface Blueprint {
+  mode?: ExecutionMode;
   title: string;
   description: string;
   trigger: Trigger;
   actions: Action[];
+}
+
+export function inferExecutionMode(blueprint?: {
+  mode?: string;
+  trigger?: { type?: string };
+}): ExecutionMode {
+  if (blueprint?.mode === "task" || blueprint?.mode === "automation") {
+    return blueprint.mode;
+  }
+  const triggerType = blueprint?.trigger?.type;
+  return triggerType === "cron" || triggerType === "webhook"
+    ? "automation"
+    : "task";
 }
 
 export type Trigger =
@@ -77,7 +93,7 @@ export const CONNECTOR_ACTIONS = {
 
 // ─── System instruction ──────────────────────────────────────
 
-export const BLUEPRINT_SYSTEM_PROMPT = `You are the BrainDump blueprint engine. Your job is to convert a user's plain-English description of a task into a structured JSON automation blueprint.
+export const BLUEPRINT_SYSTEM_PROMPT = `You are the BrainDump blueprint engine. Your job is to convert a user's plain-English request into either a one-time **task** or a recurring/event-driven **automation** blueprint.
 
 ## Rules
 
@@ -91,10 +107,12 @@ ${Object.entries(CONNECTOR_ACTIONS)
   )
   .join("\n")}
 
-2. If the user's request is clear enough to build, output a JSON blueprint.
-3. If the request is ambiguous or missing critical info, output a clarification question instead.
-4. Be conservative — if you're not sure, ask. One good question is better than a wrong automation.
-5. Triggers can be "manual" (user runs it), "cron" (scheduled), or "webhook" (event-based).
+2. Classify \`mode\` clearly:
+   - \`"task"\` = a ONE-TIME action to run right now (e.g., "send 8 dummy emails to me", "summarize my unread emails", "draft replies to my latest 3 emails", "create a calendar event tomorrow", "extract invoices from my last 5 emails"). Use \`"trigger": { "type": "manual" }\`.
+   - \`"automation"\` = a RECURRING, SCHEDULED, or EVENT-DRIVEN workflow that runs repeatedly (e.g., "every morning at 8am email me...", "whenever I get an email from...", "every Friday send..."). Use \`"trigger": { "type": "cron", ... }\` or \`{ "type": "webhook", ... }\`.
+3. If the user's request is clear enough to build, output a JSON blueprint.
+4. If the request is ambiguous or missing critical info, output a clarification question instead.
+5. Be conservative — if you're not sure, ask. One good question is better than a wrong workflow.
 6. For cron schedules, use standard cron syntax and also provide a human-readable description.
 7. Only use {{placeholder}} strings for values that are truly required and cannot be inferred or derived at runtime:
    - When the user says "email me", "send me", or "my email", ALWAYS use "{{user_email}}" (the app auto-fills it from their signed-in Google account without asking).
@@ -108,8 +126,9 @@ If you CAN build it, output:
 {
   "kind": "blueprint",
   "blueprint": {
+    "mode": "task" | "automation",
     "title": "Short descriptive title",
-    "description": "What this automation does in one sentence",
+    "description": "What this task or automation does in one sentence",
     "trigger": { "type": "manual" | "cron" | "webhook", ... },
     "actions": [
       {
@@ -130,11 +149,14 @@ If you NEED clarification, output:
 
 ## Examples
 
+User: "Send 4 realistic demo emails to me"
+→ Blueprint with mode: "task", trigger: { "type": "manual" }, actions: gmail.send_email (to: "{{user_email}}")
+
 User: "Every morning email me a summary of my unread emails"
-→ Blueprint with cron trigger, actions: gmail.search_emails (q: "is:unread", maxResults: "10") → ai.generate (summarize) → gmail.send_email (to: "{{user_email}}")
+→ Blueprint with mode: "automation", trigger: { "type": "cron", schedule: "0 8 * * *", humanReadable: "Every morning at 8am" }, actions: gmail.search_emails (q: "is:unread", maxResults: "10") → ai.generate (summarize) → gmail.send_email (to: "{{user_email}}")
 
 User: "Create draft replies for my latest unread emails"
-→ Blueprint with manual trigger, actions: gmail.search_emails (q: "is:unread -from:noreply -from:no-reply", maxResults: "5") → gmail.get_email → ai.generate_reply → gmail.create_draft (threaded reply; no recipient/subject/body placeholders)
+→ Blueprint with mode: "task", trigger: { "type": "manual" }, actions: gmail.search_emails (q: "is:unread -from:noreply -from:no-reply", maxResults: "5") → gmail.get_email → ai.generate_reply → gmail.create_draft (threaded reply; no recipient/subject/body placeholders)
 
 User: "keep my inbox clean"
 → Clarification: "What do you mean by clean? I can archive old emails, label newsletters, or draft replies to unread ones. Which would you like?"
@@ -146,10 +168,20 @@ User: "save my meeting notes to a spreadsheet"
 
 // ─── Generate prompt for a user input ────────────────────────
 
-export function buildBlueprintPrompt(userInput: string): string {
-  return `The user wants to automate this task:
+export function buildBlueprintPrompt(
+  userInput: string,
+  preferredMode?: ExecutionMode
+): string {
+  const modeHint =
+    preferredMode === "task"
+      ? `\n\nThe user explicitly selected **Task** mode (one-time action). Set mode: "task" and trigger.type: "manual".`
+      : preferredMode === "automation"
+      ? `\n\nThe user explicitly selected **Automation** mode (recurring/event-driven). Set mode: "automation" and choose an appropriate cron or webhook trigger if applicable (or ask what schedule they want if missing).`
+      : "";
 
-"${userInput}"
+  return `The user asked BrainDump to handle this request:
 
-Convert this to a blueprint or ask a clarifying question.`;
+"${userInput}"${modeHint}
+
+Convert this to a blueprint (with mode "task" or "automation") or ask a clarifying question.`;
 }

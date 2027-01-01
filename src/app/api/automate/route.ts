@@ -21,6 +21,8 @@ import {
   BlueprintResponse,
   BLUEPRINT_SYSTEM_PROMPT,
   buildBlueprintPrompt,
+  inferExecutionMode,
+  type ExecutionMode,
 } from "@/lib/prompts/blueprint";
 import {
   CODEGEN_SYSTEM_PROMPT,
@@ -38,14 +40,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
-    const { input, clarificationAnswer, previousBlueprint, refinement } =
+    const { input, clarificationAnswer, previousBlueprint, refinement, preferredMode } =
       await req.json();
+    const validPreferredMode: ExecutionMode | undefined =
+      preferredMode === "task" || preferredMode === "automation"
+        ? preferredMode
+        : undefined;
     const trimmedInput = typeof input === "string" ? input.trim() : "";
     const trimmedRefinement = typeof refinement === "string" ? refinement.trim() : "";
 
     if (!trimmedInput && !(previousBlueprint && trimmedRefinement)) {
       return NextResponse.json(
-        { error: "Please describe what you want to automate." },
+        { error: "Please describe what you want to do or automate." },
         { status: 400 }
       );
     }
@@ -54,18 +60,18 @@ export async function POST(req: NextRequest) {
     let fullPrompt: string;
     if (previousBlueprint && trimmedRefinement) {
       fullPrompt =
-        `Here is the current automation blueprint:\n\n${JSON.stringify(previousBlueprint, null, 2)}\n\n` +
+        `Here is the current blueprint:\n\n${JSON.stringify(previousBlueprint, null, 2)}\n\n` +
         `The user requested this change: "${trimmedRefinement}"\n\n` +
-        `Update the blueprint accordingly and return the full updated blueprint JSON (or ask a clarifying question if the change is ambiguous).`;
+        `Update the blueprint accordingly (keeping or updating mode: "task" | "automation" as appropriate) and return the full updated blueprint JSON (or ask a clarifying question if the change is ambiguous).`;
     } else {
-      fullPrompt = buildBlueprintPrompt(trimmedInput);
+      fullPrompt = buildBlueprintPrompt(trimmedInput, validPreferredMode);
       if (clarificationAnswer) {
         fullPrompt += `\n\nThe user answered your clarification: "${clarificationAnswer}"\nNow create the blueprint based on this clarification.`;
       }
     }
 
     const effectiveInput =
-      trimmedInput || `${previousBlueprint?.title ?? "Automation"} — ${trimmedRefinement}`;
+      trimmedInput || `${previousBlueprint?.title ?? "Workflow"} — ${trimmedRefinement}`;
 
     const blueprintResponse = await generateJSON<BlueprintResponse>(fullPrompt, {
       systemInstruction: BLUEPRINT_SYSTEM_PROMPT,
@@ -88,8 +94,14 @@ export async function POST(req: NextRequest) {
       throw new Error("Gemini returned an unexpected blueprint format.");
     }
 
-    // 4. We have a blueprint — generate the plain JS code
-    const { blueprint } = blueprintResponse;
+    // 4. Normalize mode ("task" vs "automation") and generate plain JS code
+    const rawBlueprint = blueprintResponse.blueprint;
+    const mode: ExecutionMode =
+      validPreferredMode ?? inferExecutionMode(rawBlueprint);
+    const blueprint = {
+      ...rawBlueprint,
+      mode,
+    };
 
     const code = await generate(buildCodegenPrompt(blueprint), {
       systemInstruction: CODEGEN_SYSTEM_PROMPT,
@@ -103,7 +115,7 @@ export async function POST(req: NextRequest) {
       .trim();
 
     if (!cleanCode) {
-      throw new Error("Gemini returned empty automation code.");
+      throw new Error("Gemini returned empty workflow code.");
     }
 
     // 5. Always issue a signed token so execution works even without a DB
@@ -158,6 +170,7 @@ export async function POST(req: NextRequest) {
         id: automationId ?? `temp-${Date.now()}`,
         token,
         persisted,
+        mode,
         title: blueprint.title,
         description: blueprint.description,
         blueprint,

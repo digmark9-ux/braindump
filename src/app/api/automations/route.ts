@@ -11,6 +11,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { createAutomationToken } from "@/lib/automation-token";
+import { inferExecutionMode } from "@/lib/prompts/blueprint";
 
 export const dynamic = "force-dynamic";
 
@@ -45,7 +46,8 @@ export async function GET() {
         id: row.id,
         token: createAutomationToken(session.userId!, row.code),
         persisted: true,
-        title: blueprint.title || "Untitled Automation",
+        mode: inferExecutionMode(blueprint),
+        title: blueprint.title || "Untitled",
         description: blueprint.description || row.input,
         blueprint,
         code: row.code,
