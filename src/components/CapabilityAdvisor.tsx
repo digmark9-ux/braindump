@@ -4,20 +4,67 @@ import { useState } from "react";
 import type { AdvisorResponse, AdvisorSuggestion } from "@/app/api/ask/route";
 import { PROMPT_TEMPLATES, type PromptTemplate } from "@/lib/templates";
 import type { ExecutionMode } from "@/lib/prompts/blueprint";
+import type { UserPreferences } from "@/lib/preferences";
 
-const STARTER_QUESTIONS = [
-  "What can you do?",
-  "Can you clean up my inbox?",
-  "Can you help with my calendar?",
-  "Can you track invoices in Sheets?",
-];
+function getStarterQuestions(preferences?: UserPreferences): string[] {
+  if (preferences?.usageMode === "work") {
+    const f = preferences.workFocus.toLowerCase();
+    if (/sales|lead|prospect|crm|outreach|pipeline|deal/.test(f)) {
+      return [
+        "What can you do for sales?",
+        "Can you log leads to Sheets?",
+        "Can you draft follow-ups with open times?",
+        "Can you spot urgent buyer emails?",
+      ];
+    }
+    if (/recruit|hiring|candidate|interview|hr|talent/.test(f)) {
+      return [
+        "What can you do for recruiting?",
+        "Can you triage candidate emails?",
+        "Can you find free interview slots?",
+        "Can you track applicants in Sheets?",
+      ];
+    }
+    if (/support|ticket|customer|helpdesk/.test(f)) {
+      return [
+        "What can you do for support?",
+        "Can you flag urgent customer emails?",
+        "Can you draft polite replies?",
+        "Can you label emails by topic?",
+      ];
+    }
+    if (/agency|client|freelanc|invoice|project/.test(f)) {
+      return [
+        "What can you do for client work?",
+        "Can you log invoices to Sheets?",
+        "Can you extract action items?",
+        "Can you draft client updates?",
+      ];
+    }
+    return [
+      "What can you do for my work?",
+      "Can you organize my inbox?",
+      "Can you help with my calendar?",
+      "Can you extract action items?",
+    ];
+  }
+
+  return [
+    "What can you do?",
+    "Can you clean up my inbox?",
+    "Can you help with my calendar?",
+    "Can you track receipts in Sheets?",
+  ];
+}
 
 interface CapabilityAdvisorProps {
+  preferences?: UserPreferences;
   onSelectPrompt: (prompt: string, mode: ExecutionMode, runImmediately?: boolean) => void;
   onOpenInbox: () => void;
 }
 
 export default function CapabilityAdvisor({
+  preferences,
   onSelectPrompt,
   onOpenInbox,
 }: CapabilityAdvisorProps) {
@@ -27,6 +74,8 @@ export default function CapabilityAdvisor({
   const [askedText, setAskedText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [showExamples, setShowExamples] = useState(false);
+
+  const starterQuestions = getStarterQuestions(preferences);
 
   const ask = async (query: string) => {
     const clean = query.trim();
@@ -40,7 +89,7 @@ export default function CapabilityAdvisor({
       const res = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: clean }),
+        body: JSON.stringify({ question: clean, preferences }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -64,7 +113,11 @@ export default function CapabilityAdvisor({
       <div className="advisor-head">
         <div>
           <h2>Ask what I can do</h2>
-          <p>Check if a task is supported before you build it.</p>
+          <p>
+            {preferences?.usageMode === "work" && preferences.workFocus
+              ? "Tailored to your work setup. Check if a task is supported before building."
+              : "Check if a task is supported before you build it."}
+          </p>
         </div>
         <button type="button" className="link-btn" onClick={onOpenInbox}>
           Open Inbox
@@ -74,7 +127,11 @@ export default function CapabilityAdvisor({
       <div className="advisor-input-row">
         <input
           type="text"
-          placeholder='e.g. "Can you forward invoices to my accountant?"'
+          placeholder={
+            preferences?.usageMode === "work"
+              ? 'e.g. "Can you track hot leads in a Sheet?"'
+              : 'e.g. "Can you forward receipts to my accountant?"'
+          }
           value={question}
           disabled={loading}
           onChange={(e) => setQuestion(e.target.value)}
@@ -95,7 +152,7 @@ export default function CapabilityAdvisor({
       </div>
 
       <div className="advisor-chips">
-        {STARTER_QUESTIONS.map((q) => (
+        {starterQuestions.map((q) => (
           <button
             key={q}
             type="button"

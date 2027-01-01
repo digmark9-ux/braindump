@@ -42,6 +42,9 @@ export async function GET() {
     return NextResponse.json({
       persisted: true,
       preferences: sanitizePreferences({
+        usageMode: row.usageMode,
+        workFocus: row.workFocus,
+        onboardingComplete: row.onboardingComplete,
         replyTone: row.replyTone,
         signOff: row.signOff,
         newsletterDefault: row.newsletterDefault,
@@ -88,6 +91,9 @@ export async function PUT(req: NextRequest) {
     await prisma.userPreference.upsert({
       where: { userId: session.userId },
       update: {
+        usageMode: prefs.usageMode,
+        workFocus: prefs.workFocus,
+        onboardingComplete: prefs.onboardingComplete,
         replyTone: prefs.replyTone,
         signOff: prefs.signOff,
         newsletterDefault: prefs.newsletterDefault,
@@ -97,6 +103,9 @@ export async function PUT(req: NextRequest) {
       },
       create: {
         userId: session.userId,
+        usageMode: prefs.usageMode,
+        workFocus: prefs.workFocus,
+        onboardingComplete: prefs.onboardingComplete,
         replyTone: prefs.replyTone,
         signOff: prefs.signOff,
         newsletterDefault: prefs.newsletterDefault,

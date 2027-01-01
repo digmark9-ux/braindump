@@ -69,15 +69,18 @@ model User {
 
 /// Persistent per-user memory & preferences.
 model UserPreference {
-  id                String   @id @default(cuid())
-  userId            String   @unique
-  replyTone         String   @default("concise") // concise | friendly | formal | casual
-  signOff           String   @default("")
-  newsletterDefault String   @default("ask")     // ask | summarize | archive
-  customNotes       String   @default("") @db.Text
-  timezone          String   @default("UTC")
-  learnedNotes      String   @default("[]") @db.Text // JSON string[]
-  updatedAt         DateTime @updatedAt
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  usageMode          String   @default("personal") // personal | work
+  workFocus          String   @default("") @db.Text
+  onboardingComplete Boolean  @default(false)
+  replyTone          String   @default("concise") // concise | friendly | formal | casual
+  signOff            String   @default("")
+  newsletterDefault  String   @default("ask")     // ask | summarize | archive
+  customNotes        String   @default("") @db.Text
+  timezone           String   @default("UTC")
+  learnedNotes       String   @default("[]") @db.Text // JSON string[]
+  updatedAt          DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

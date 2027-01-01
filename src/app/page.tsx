@@ -15,11 +15,13 @@ import ResultView from "@/components/ResultView";
 import InteractiveInbox from "@/components/InteractiveInbox";
 import SpotlightTour, { type TourStep } from "@/components/SpotlightTour";
 import CapabilityAdvisor from "@/components/CapabilityAdvisor";
+import OnboardingModal from "@/components/OnboardingModal";
 import {
   DEFAULT_USER_PREFERENCES,
   sanitizePreferences,
   type NewsletterHabit,
   type ReplyTone,
+  type UsageMode,
   type UserPreferences,
 } from "@/lib/preferences";
 
@@ -530,26 +532,34 @@ function MainApp({ session }: { session: any }) {
   const [isListening, setIsListening] = useState(false);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
   const [showPrefs, setShowPrefs] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [showTour, setShowTour] = useState(false);
   const tourReturnTabRef = useRef<ActiveTab | null>(null);
   const tourAutoCheckedRef = useRef(false);
   const recognitionRef = useRef<any>(null);
 
-  // Auto-play the spotlight tour once on a user's first visit
+  const onboardKey = `braindump_onboard_v1_${session.userId || session.user?.email || "default"}`;
+
+  // On first visit: show Personal vs Work setup first, then auto-play the Spotlight Tour
   useEffect(() => {
     if (tourAutoCheckedRef.current) return;
     if (tab !== "build" || state.phase !== "input" || errorMessage) return;
     tourAutoCheckedRef.current = true;
     try {
-      if (localStorage.getItem(tourKey) === "1") return;
+      const doneOnboarding = localStorage.getItem(onboardKey) === "1";
+      const seenTour = localStorage.getItem(tourKey) === "1";
+      if (!doneOnboarding) {
+        const timer = window.setTimeout(() => setShowOnboarding(true), 220);
+        return () => window.clearTimeout(timer);
+      }
+      if (!seenTour) {
+        const timer = window.setTimeout(() => setShowTour(true), 380);
+        return () => window.clearTimeout(timer);
+      }
     } catch {
-      return;
+      // ignore storage errors
     }
-    const timer = window.setTimeout(() => {
-      setShowTour(true);
-    }, 380);
-    return () => window.clearTimeout(timer);
-  }, [tourKey, tab, state.phase, errorMessage]);
+  }, [onboardKey, tourKey, tab, state.phase, errorMessage]);
 
   const markTourSeen = useCallback(() => {
     try {
@@ -1399,6 +1409,27 @@ function MainApp({ session }: { session: any }) {
                 <p>
                   Describe what you want in plain English. Preview every step safely before anything runs live.
                 </p>
+                {preferences.onboardingComplete && (
+                  <div className="mode-context-line">
+                    <span className="mode-context-tag">
+                      {preferences.usageMode === "work" ? "Work" : "Personal"}
+                    </span>
+                    {preferences.usageMode === "work" && preferences.workFocus && (
+                      <span>
+                        {preferences.workFocus.length > 56
+                          ? `${preferences.workFocus.slice(0, 56)}…`
+                          : preferences.workFocus}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => setShowPrefs(true)}
+                    >
+                      Edit
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Plain Composer */}
@@ -1481,6 +1512,7 @@ function MainApp({ session }: { session: any }) {
 
               {/* Ask what BrainDump can do */}
               <CapabilityAdvisor
+                preferences={preferences}
                 onSelectPrompt={(prompt, mode, runNow) => {
                   setPreferredMode(mode);
                   setInput(prompt);
@@ -1621,6 +1653,49 @@ function MainApp({ session }: { session: any }) {
         />
       )}
 
+      {showOnboarding && (
+        <OnboardingModal
+          initialMode={preferences.usageMode}
+          initialFocus={preferences.workFocus}
+          onComplete={({ usageMode, workFocus }) => {
+            try {
+              localStorage.setItem(onboardKey, "1");
+            } catch {
+              // ignore storage errors
+            }
+            updatePreferences({
+              ...preferences,
+              usageMode,
+              workFocus,
+              onboardingComplete: true,
+            });
+            setShowOnboarding(false);
+            try {
+              if (localStorage.getItem(tourKey) !== "1") {
+                window.setTimeout(() => setShowTour(true), 240);
+              }
+            } catch {
+              // ignore storage errors
+            }
+          }}
+          onSkip={() => {
+            try {
+              localStorage.setItem(onboardKey, "1");
+            } catch {
+              // ignore storage errors
+            }
+            setShowOnboarding(false);
+            try {
+              if (localStorage.getItem(tourKey) !== "1") {
+                window.setTimeout(() => setShowTour(true), 240);
+              }
+            } catch {
+              // ignore storage errors
+            }
+          }}
+        />
+      )}
+
       <SpotlightTour open={showTour} steps={tourSteps} onClose={handleCloseTour} />
     </div>
   );
@@ -1655,6 +1730,50 @@ function PreferencesModal({
         <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
           BrainDump uses these preferences to tailor every reply, summary, calendar event, and inbox question.
         </p>
+
+        <div className="prefs-field">
+          <label>Using BrainDump for</label>
+          <div className="mode-switch" role="group" aria-label="Usage mode">
+            <button
+              type="button"
+              className={`mode-pill ${draft.usageMode === "personal" ? "active" : ""}`}
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  usageMode: "personal" as UsageMode,
+                }))
+              }
+            >
+              Personal
+            </button>
+            <button
+              type="button"
+              className={`mode-pill ${draft.usageMode === "work" ? "active" : ""}`}
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  usageMode: "work" as UsageMode,
+                }))
+              }
+            >
+              Work
+            </button>
+          </div>
+        </div>
+
+        {draft.usageMode === "work" && (
+          <div className="prefs-field">
+            <label htmlFor="pref-work-focus">What will you mainly use it for?</label>
+            <textarea
+              id="pref-work-focus"
+              placeholder="e.g. Sales follow-ups, tracking inbound leads in Sheets, and booking demo calls."
+              value={draft.workFocus}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, workFocus: e.target.value }))
+              }
+            />
+          </div>
+        )}
 
         <div className="prefs-field">
           <label htmlFor="pref-tone">Reply tone</label>

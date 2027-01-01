@@ -14,6 +14,7 @@ import { generateJSON } from "@/lib/gemini";
 import { CONNECTOR_ACTIONS } from "@/lib/prompts/blueprint";
 import { prisma } from "@/lib/db";
 import { sanitizePromptText } from "@/lib/learning";
+import { buildPreferenceInstruction } from "@/lib/preferences";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -53,10 +54,14 @@ export async function POST(req: NextRequest) {
     }
 
     const question = rawQuestion.slice(0, 400);
+    const prefBlock = buildPreferenceInstruction(body.preferences);
 
     const systemInstruction = [
       "You are the BrainDump capability advisor.",
       "Answer strictly based on what BrainDump actually supports RIGHT NOW — never invent integrations.",
+      "",
+      "User context (tailor suggestions to this):",
+      prefBlock,
       "",
       "Supported connectors & capabilities:",
       CAPABILITY_SUMMARY,

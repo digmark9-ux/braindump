@@ -8,8 +8,12 @@
 
 export type ReplyTone = "concise" | "friendly" | "formal" | "casual";
 export type NewsletterHabit = "ask" | "summarize" | "archive";
+export type UsageMode = "personal" | "work";
 
 export interface UserPreferences {
+  usageMode: UsageMode;
+  workFocus: string;
+  onboardingComplete: boolean;
   replyTone: ReplyTone;
   signOff: string;
   newsletterDefault: NewsletterHabit;
@@ -20,6 +24,9 @@ export interface UserPreferences {
 }
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  usageMode: "personal",
+  workFocus: "",
+  onboardingComplete: false,
   replyTone: "concise",
   signOff: "",
   newsletterDefault: "ask",
@@ -33,6 +40,11 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
     return { ...DEFAULT_USER_PREFERENCES };
   }
   const obj = raw as Record<string, unknown>;
+  const usageMode: UsageMode = obj.usageMode === "work" ? "work" : "personal";
+  const workFocus =
+    typeof obj.workFocus === "string" ? obj.workFocus.trim().slice(0, 500) : "";
+  const onboardingComplete = Boolean(obj.onboardingComplete);
+
   const replyTone: ReplyTone =
     obj.replyTone === "friendly" ||
     obj.replyTone === "formal" ||
@@ -63,6 +75,9 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
     : [];
 
   return {
+    usageMode,
+    workFocus,
+    onboardingComplete,
     replyTone,
     signOff,
     newsletterDefault,
@@ -74,10 +89,24 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
 
 export function buildPreferenceInstruction(raw?: Partial<UserPreferences> | null): string {
   const prefs = sanitizePreferences(raw);
-  const lines: string[] = [
-    `Preferred reply tone: ${prefs.replyTone}.`,
-    `User timezone: ${prefs.timezone}.`,
-  ];
+  const lines: string[] = [];
+
+  if (prefs.usageMode === "work") {
+    lines.push("Account context: Work / professional.");
+    if (prefs.workFocus) {
+      lines.push(
+        `User's primary work focus: ${prefs.workFocus}`,
+        "Adapt priorities, email categories, labels, summaries, extracted Sheet columns, replies, and suggestions specifically to this work focus."
+      );
+    }
+  } else {
+    lines.push(
+      "Account context: Personal everyday inbox, calendar, and life admin. Keep everything simple and uncluttered."
+    );
+  }
+
+  lines.push(`Preferred reply tone: ${prefs.replyTone}.`);
+  lines.push(`User timezone: ${prefs.timezone}.`);
 
   if (prefs.signOff) {
     lines.push(`Sign off email replies with: "${prefs.signOff}".`);
