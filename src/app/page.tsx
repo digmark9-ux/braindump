@@ -24,6 +24,15 @@ import {
   type UsageMode,
   type UserPreferences,
 } from "@/lib/preferences";
+import {
+  EMPTY_MEMORY,
+  deriveLearnedNotes,
+  dismissHabit,
+  recordInboxAction,
+  recordWorkflowAction,
+  sanitizeMemory,
+  type MemoryCounters,
+} from "@/lib/memory";
 
 export default function Home() {
   return (
@@ -539,6 +548,19 @@ function MainApp({ session }: { session: any }) {
   const recognitionRef = useRef<any>(null);
 
   const onboardKey = `braindump_onboard_v1_${session.userId || session.user?.email || "default"}`;
+  const memoryKey = `braindump_memory_v1_${session.userId || session.user?.email || "default"}`;
+  const memoryRef = useRef<MemoryCounters>(EMPTY_MEMORY);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(memoryKey);
+      if (raw) {
+        memoryRef.current = sanitizeMemory(JSON.parse(raw));
+      }
+    } catch {
+      memoryRef.current = EMPTY_MEMORY;
+    }
+  }, [memoryKey]);
 
   // On first visit: show Personal vs Work setup first, then auto-play the Spotlight Tour
   useEffect(() => {
@@ -723,14 +745,21 @@ function MainApp({ session }: { session: any }) {
     [prefsKey]
   );
 
-  const handleLearnHabit = useCallback(
-    (note: string) => {
+  const persistMemory = useCallback(
+    (nextMemory: MemoryCounters) => {
+      memoryRef.current = nextMemory;
+      try {
+        localStorage.setItem(memoryKey, JSON.stringify(nextMemory));
+      } catch {
+        // ignore storage quota errors
+      }
+      const derived = deriveLearnedNotes(nextMemory);
       setPreferences((prev) => {
-        if (prev.learnedNotes.includes(note)) return prev;
-        const next = {
-          ...prev,
-          learnedNotes: [note, ...prev.learnedNotes].slice(0, 6),
-        };
+        const same =
+          prev.learnedNotes.length === derived.length &&
+          prev.learnedNotes.every((n, i) => n === derived[i]);
+        if (same) return prev;
+        const next = { ...prev, learnedNotes: derived };
         try {
           localStorage.setItem(prefsKey, JSON.stringify(next));
         } catch {
@@ -744,7 +773,32 @@ function MainApp({ session }: { session: any }) {
         return next;
       });
     },
-    [prefsKey]
+    [memoryKey, prefsKey]
+  );
+
+  const handleObserveInboxAction = useCallback(
+    (event: { actionType: string; category: string; from: string; label?: string }) => {
+      const { next, learned } = recordInboxAction(memoryRef.current, event);
+      persistMemory(next);
+      return learned;
+    },
+    [persistMemory]
+  );
+
+  const handleObserveWorkflow = useCallback(
+    (kind: "task" | "automation" | "refine") => {
+      const { next } = recordWorkflowAction(memoryRef.current, kind);
+      persistMemory(next);
+    },
+    [persistMemory]
+  );
+
+  const handleForgetHabit = useCallback(
+    (note: string) => {
+      const next = dismissHabit(memoryRef.current, note);
+      persistMemory(next);
+    },
+    [persistMemory]
   );
 
   const sendFeedback = useCallback(
@@ -1153,6 +1207,9 @@ function MainApp({ session }: { session: any }) {
         runCount: (existing?.runCount ?? 0) + 1,
         ...(result.nextRunAt !== undefined ? { nextRunAt: result.nextRunAt } : {}),
       });
+      if (!dryRun && result.success) {
+        handleObserveWorkflow(getItemMode(automation));
+      }
 
       setState({
         phase: "result",
@@ -1340,7 +1397,7 @@ function MainApp({ session }: { session: any }) {
       {tab === "inbox" ? (
         <InteractiveInbox
           preferences={preferences}
-          onLearnHabit={handleLearnHabit}
+          onObserveAction={handleObserveInboxAction}
           onFeedback={sendFeedback}
         />
       ) : tab === "automations" ? (
@@ -1646,8 +1703,15 @@ function MainApp({ session }: { session: any }) {
               typeof Intl !== "undefined"
                 ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
                 : "UTC";
+            memoryRef.current = EMPTY_MEMORY;
+            try {
+              localStorage.removeItem(memoryKey);
+            } catch {
+              // ignore
+            }
             updatePreferences({ ...DEFAULT_USER_PREFERENCES, timezone: tz });
           }}
+          onForgetHabit={handleForgetHabit}
           onReplayTour={handleStartTour}
           onClose={() => setShowPrefs(false)}
         />
@@ -1707,12 +1771,14 @@ function PreferencesModal({
   preferences,
   onSave,
   onReset,
+  onForgetHabit,
   onReplayTour,
   onClose,
 }: {
   preferences: UserPreferences;
   onSave: (next: UserPreferences) => void;
   onReset: () => void;
+  onForgetHabit: (note: string) => void;
   onReplayTour: () => void;
   onClose: () => void;
 }) {
@@ -1853,18 +1919,49 @@ function PreferencesModal({
           />
         </div>
 
-        {draft.learnedNotes.length > 0 && (
-          <div className="prefs-field">
-            <label>Observed habits</label>
+        <div className="prefs-field">
+          <label>Observed habits</label>
+          {draft.learnedNotes.length === 0 ? (
+            <p style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
+              BrainDump learns your preferences slowly as you archive, star, label, or reply in Inbox.
+            </p>
+          ) : (
             <div className="learned-pills">
               {draft.learnedNotes.map((note) => (
-                <span key={note} className="badge badge-muted">
-                  {note}
+                <span
+                  key={note}
+                  className="badge badge-muted"
+                  style={{ gap: "0.35rem", paddingRight: "0.35rem" }}
+                >
+                  <span>{note}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onForgetHabit(note);
+                      setDraft((prev) => ({
+                        ...prev,
+                        learnedNotes: prev.learnedNotes.filter((n) => n !== note),
+                      }));
+                    }}
+                    aria-label={`Forget habit: ${note}`}
+                    title="Forget this habit"
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "var(--text-muted)",
+                      cursor: "pointer",
+                      fontSize: "0.8rem",
+                      lineHeight: 1,
+                      padding: 0,
+                    }}
+                  >
+                    ×
+                  </button>
                 </span>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         <div
           style={{

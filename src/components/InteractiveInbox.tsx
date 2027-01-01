@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   TriageActionType,
   TriageCategory,
@@ -59,7 +59,12 @@ function formatDate(iso?: string): string {
 
 interface InteractiveInboxProps {
   preferences?: UserPreferences;
-  onLearnHabit?: (note: string) => void;
+  onObserveAction?: (event: {
+    actionType: string;
+    category: string;
+    from: string;
+    label?: string;
+  }) => string | null;
   onFeedback?: (payload: {
     kind: string;
     rating: "up" | "down";
@@ -70,7 +75,7 @@ interface InteractiveInboxProps {
 
 export default function InteractiveInbox({
   preferences,
-  onLearnHabit,
+  onObserveAction,
   onFeedback,
 }: InteractiveInboxProps) {
   const [scope, setScope] = useState<"unread" | "recent">("unread");
@@ -80,7 +85,7 @@ export default function InteractiveInbox({
   const [scanError, setScanError] = useState<{ title: string; details?: string } | null>(null);
   const [filter, setFilter] = useState<"all" | "pending" | TriageCategory>("all");
   const [uiMap, setUiMap] = useState<Record<string, ItemUIState>>({});
-  const newsletterArchiveCountRef = useRef(0);
+  const [learnedNotice, setLearnedNotice] = useState<string | null>(null);
 
   const scanInbox = useCallback(
     async (targetScope: "unread" | "recent") => {
@@ -170,15 +175,15 @@ export default function InteractiveInbox({
         return;
       }
 
-      // Lightweight local habit learning
-      if (data.actionType === "archive" && item.category === "newsletter") {
-        newsletterArchiveCountRef.current += 1;
-        if (newsletterArchiveCountRef.current >= 2) {
-          onLearnHabit?.("Usually archives newsletters after skimming");
-        }
-      }
-      if (data.actionType === "log_sheet" && item.category === "invoice") {
-        onLearnHabit?.("Prefers logging invoices to Google Sheets");
+      // Behavioral memory learning (works for archives, trash, stars, labels, replies, sheets, tasks, and undos)
+      const newlyLearned = onObserveAction?.({
+        actionType: data.actionType,
+        category: item.category,
+        from: item.from,
+        label: data.meta?.label,
+      });
+      if (newlyLearned) {
+        setLearnedNotice(newlyLearned);
       }
 
       const undoActions = new Set(["unarchive", "untrash", "mark_unread", "unstar"]);
@@ -265,6 +270,35 @@ export default function InteractiveInbox({
           </button>
         </div>
       </div>
+
+      {learnedNotice && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "0.75rem",
+            padding: "0.55rem 0.85rem",
+            marginBottom: "0.85rem",
+            borderRadius: "9px",
+            border: "1px solid var(--border-strong)",
+            background: "var(--surface)",
+            fontSize: "0.8rem",
+            color: "#d4d4d8",
+          }}
+        >
+          <span>
+            <strong style={{ color: "var(--text)" }}>Learned:</strong> {learnedNotice}
+          </span>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => setLearnedNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {scanError && (
         <div className="result result-error" style={{ marginBottom: "1rem" }}>
