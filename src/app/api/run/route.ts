@@ -71,8 +71,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Automation not found" }, { status: 404 });
     }
 
-    // Build the execution context
-    const context = buildContext(session.accessToken, params, dryRun);
+    // Build the execution context (auto-fill signed-in user's email)
+    const resolvedParams: Record<string, string> = { ...(params || {}) };
+    if (!resolvedParams.user_email && session.user?.email) {
+      resolvedParams.user_email = session.user.email;
+    }
+    const context = buildContext(session.accessToken, resolvedParams, dryRun);
 
     // Execute the script
     const startTime = Date.now();

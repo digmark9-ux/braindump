@@ -8,6 +8,7 @@
 import { createGmailHelpers, GmailHelpers } from "./gmail";
 import { createSheetsHelpers, SheetsHelpers } from "./sheets";
 import { createCalendarHelpers, CalendarHelpers } from "./calendar";
+import { createAIHelpers, AIHelpers } from "./ai";
 
 export interface AutomationContext {
   accessToken: string;
@@ -16,6 +17,7 @@ export interface AutomationContext {
   gmail: GmailHelpers;
   sheets: SheetsHelpers;
   calendar: CalendarHelpers;
+  ai: AIHelpers;
 }
 
 export interface AutomationResult {
@@ -39,10 +41,12 @@ export function buildContext(
     gmail: createGmailHelpers(accessToken, dryRun),
     sheets: createSheetsHelpers(accessToken, dryRun),
     calendar: createCalendarHelpers(accessToken, dryRun),
+    ai: createAIHelpers(dryRun),
   };
 }
 
 // Re-export types
-export type { GmailHelpers, EmailSummary } from "./gmail";
+export type { GmailHelpers, EmailSummary, EmailDetail, DraftOptions } from "./gmail";
 export type { SheetsHelpers } from "./sheets";
 export type { CalendarHelpers, CalendarEvent } from "./calendar";
+export type { AIHelpers } from "./ai";

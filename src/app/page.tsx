@@ -104,6 +104,26 @@ type AppState =
       runResult: any;
     };
 
+const STARTER_TEMPLATES = [
+  "Every morning, email me a concise AI summary of my unread emails",
+  "Create threaded draft replies for my latest 3 unread emails",
+  "List my calendar events for today and email me a morning brief",
+  "Search my recent 5 emails for invoices and extract amounts as JSON",
+];
+
+const SIDE_EFFECT_OPS = new Set([
+  "send_email",
+  "archive_email",
+  "label_email",
+  "delete_event",
+  "update_event",
+  "create_event",
+  "append_row",
+  "update_cell",
+  "create_sheet",
+  "create_draft",
+]);
+
 function extractPlaceholders(blueprint: any): string[] {
   const found = new Set<string>();
   const text = JSON.stringify(blueprint ?? {});
@@ -114,11 +134,29 @@ function extractPlaceholders(blueprint: any): string[] {
   return Array.from(found);
 }
 
+function formatOperationLabel(op: string): string {
+  return op
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function formatConnectorLabel(connector: string): string {
+  const labels: Record<string, string> = {
+    gmail: "Gmail",
+    google_sheets: "Sheets",
+    google_calendar: "Calendar",
+    ai: "AI",
+  };
+  return labels[connector] ?? connector;
+}
+
 // ─── Main App Component ───────────────────────────────────────
 
 function MainApp({ session }: { session: any }) {
   const [state, setState] = useState<AppState>({ phase: "input" });
   const [input, setInput] = useState("");
+  const [loadingMessage, setLoadingMessage] = useState("Building your automation...");
   const [errorMessage, setErrorMessage] = useState<{
     title: string;
     details?: string;
@@ -128,6 +166,7 @@ function MainApp({ session }: { session: any }) {
   const handleSubmit = async (userInput: string, clarificationAnswer?: string) => {
     const promptInput = clarificationAnswer ? userInput : input;
     setErrorMessage(null);
+    setLoadingMessage("Building your automation...");
     setState({ phase: "loading" });
 
     try {
@@ -169,6 +208,53 @@ function MainApp({ session }: { session: any }) {
         details: error instanceof Error ? error.message : String(error),
       });
       setState({ phase: "input" });
+    }
+  };
+
+  const handleRefine = async (refinement: string) => {
+    if (state.phase !== "preview" || !refinement.trim()) return;
+    const previous = state.automation;
+    setErrorMessage(null);
+    setLoadingMessage("Updating your automation...");
+    setState({ phase: "loading" });
+
+    try {
+      const res = await fetch("/api/automate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          previousBlueprint: previous.blueprint,
+          refinement: refinement.trim(),
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMessage({
+          title: data.error || `Update failed (${res.status})`,
+          details: data.details,
+        });
+        setState({ phase: "preview", automation: previous });
+        return;
+      }
+
+      if (data.kind === "clarification") {
+        setState({
+          phase: "clarification",
+          question: data.question,
+          options: data.options,
+          originalInput: `${previous.title} — ${refinement.trim()}`,
+        });
+        return;
+      }
+
+      setState({ phase: "preview", automation: data.automation });
+    } catch (error) {
+      setErrorMessage({
+        title: "Network error updating automation.",
+        details: error instanceof Error ? error.message : String(error),
+      });
+      setState({ phase: "preview", automation: previous });
     }
   };
 
@@ -262,6 +348,52 @@ function MainApp({ session }: { session: any }) {
     }
   };
 
+  const handleFixWithAI = async () => {
+    if (state.phase !== "result") return;
+    const { automation, runResult } = state;
+    setErrorMessage(null);
+    setLoadingMessage("Fixing automation with AI...");
+    setState({ phase: "loading" });
+
+    try {
+      const res = await fetch("/api/fix", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          automationId: automation.id,
+          blueprint: automation.blueprint,
+          code: automation.code,
+          errorMessage: runResult.message || "Execution failed",
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMessage({
+          title: data.error || `Auto-fix failed (${res.status})`,
+          details: data.details,
+        });
+        setState({ phase: "result", automation, runResult });
+        return;
+      }
+
+      setState({
+        phase: "preview",
+        automation: {
+          ...automation,
+          code: data.code,
+          token: data.token,
+        },
+      });
+    } catch (error) {
+      setErrorMessage({
+        title: "Network error while fixing automation.",
+        details: error instanceof Error ? error.message : String(error),
+      });
+      setState({ phase: "result", automation, runResult });
+    }
+  };
+
   const handleReset = () => {
     setInput("");
     setParams({});
@@ -350,7 +482,7 @@ function MainApp({ session }: { session: any }) {
         <div className="input-section">
           <textarea
             className="input-box"
-            placeholder='Try: "Every morning, email me a summary of my recent unread emails"'
+            placeholder='Try: "Every morning, email me a summary of my unread emails"'
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -368,6 +500,18 @@ function MainApp({ session }: { session: any }) {
               ✨ Build Automation
             </button>
           </div>
+          <p className="hint-text">Try an example:</p>
+          <div className="templates">
+            {STARTER_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl}
+                className="template-chip"
+                onClick={() => setInput(tpl)}
+              >
+                {tpl}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -375,7 +519,7 @@ function MainApp({ session }: { session: any }) {
       {state.phase === "loading" && (
         <div className="loading">
           <div className="spinner" />
-          <span>Building your automation...</span>
+          <span>{loadingMessage}</span>
         </div>
       )}
 
@@ -392,10 +536,12 @@ function MainApp({ session }: { session: any }) {
       {state.phase === "preview" && (
         <PreviewPhase
           automation={state.automation}
+          userEmail={session.user?.email}
           params={params}
           onParamChange={(key, value) =>
             setParams((prev) => ({ ...prev, [key]: value }))
           }
+          onRefine={handleRefine}
           onDryRun={handleDryRun}
           onBack={handleReset}
         />
@@ -415,6 +561,10 @@ function MainApp({ session }: { session: any }) {
           automation={state.automation}
           runResult={state.runResult}
           onApprove={handleApprove}
+          onFixWithAI={handleFixWithAI}
+          onEdit={() =>
+            setState({ phase: "preview", automation: state.automation })
+          }
           onReset={handleReset}
         />
       )}
@@ -483,18 +633,32 @@ function ClarificationPhase({
 
 function PreviewPhase({
   automation,
+  userEmail,
   params,
   onParamChange,
+  onRefine,
   onDryRun,
   onBack,
 }: {
   automation: AutomationPayload;
+  userEmail?: string | null;
   params: Record<string, string>;
   onParamChange: (key: string, value: string) => void;
+  onRefine: (refinement: string) => void;
   onDryRun: () => void;
   onBack: () => void;
 }) {
-  const placeholders = extractPlaceholders(automation.blueprint);
+  const [showCode, setShowCode] = useState(false);
+  const [refinement, setRefinement] = useState("");
+
+  const allPlaceholders = extractPlaceholders(automation.blueprint);
+  const usesAutoEmail = allPlaceholders.includes("user_email") && Boolean(userEmail);
+  const editablePlaceholders = allPlaceholders.filter(
+    (key) => !(key === "user_email" && userEmail)
+  );
+  const actions: Array<{ connector: string; operation: string; params?: Record<string, string> }> =
+    Array.isArray(automation.blueprint?.actions) ? automation.blueprint.actions : [];
+  const hasSideEffects = actions.some((a) => SIDE_EFFECT_OPS.has(a.operation));
 
   return (
     <>
@@ -505,70 +669,126 @@ function PreviewPhase({
         </div>
         <p className="card-description">{automation.description}</p>
 
-        <div style={{ marginBottom: "1rem" }}>
-          <strong style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
-            Trigger:
+        <div style={{ marginBottom: "0.9rem" }}>
+          <strong style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
+            Trigger:{" "}
           </strong>
-          <span style={{ fontSize: "0.85rem", marginLeft: "0.5rem" }}>
+          <span style={{ fontSize: "0.85rem" }}>
             {automation.blueprint.trigger.type === "manual"
               ? "Manual (run on demand)"
               : automation.blueprint.trigger.type === "cron"
-              ? `Scheduled: ${automation.blueprint.trigger.humanReadable}`
-              : `Webhook: ${automation.blueprint.trigger.event}`}
+              ? `Scheduled: ${automation.blueprint.trigger.humanReadable} (manual run enabled in V0)`
+              : `Webhook: ${automation.blueprint.trigger.event} (manual run enabled in V0)`}
           </span>
         </div>
 
-        <div style={{ marginBottom: "1rem" }}>
-          <strong style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
-            Actions ({automation.blueprint.actions.length}):
-          </strong>
-          <ul style={{ marginLeft: "1.5rem", marginTop: "0.25rem" }}>
-            {automation.blueprint.actions.map((action: any, i: number) => (
-              <li key={i} style={{ fontSize: "0.85rem", marginBottom: "0.25rem" }}>
-                <code>{action.connector}.{action.operation}</code>
-              </li>
-            ))}
-          </ul>
+        <strong style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
+          Steps ({actions.length}):
+        </strong>
+        <div className="flow-list">
+          {actions.map((action, i) => (
+            <div key={i} className="flow-step">
+              <span className="flow-index">{i + 1}</span>
+              <span className={`flow-connector connector-${action.connector}`}>
+                {formatConnectorLabel(action.connector)}
+              </span>
+              <span>{formatOperationLabel(action.operation)}</span>
+            </div>
+          ))}
         </div>
 
-        {placeholders.length > 0 && (
+        {usesAutoEmail && (
+          <p className="auto-param-note">
+            ✓ Using <strong>{userEmail}</strong> automatically for your email.
+          </p>
+        )}
+
+        {editablePlaceholders.length > 0 && (
           <div style={{ marginTop: "1rem" }}>
             <strong
               style={{
                 display: "block",
-                fontSize: "0.85rem",
+                fontSize: "0.82rem",
                 color: "var(--text-muted)",
                 marginBottom: "0.5rem",
               }}
             >
-              Parameters (required for live run):
+              Parameters (for live run):
             </strong>
-            <div style={{ display: "grid", gap: "0.5rem" }}>
-              {placeholders.map((key) => (
-                <div key={key} className="clarification-input">
-                  <input
-                    type="text"
-                    placeholder={key}
-                    value={params[key] ?? ""}
-                    onChange={(e) => onParamChange(key, e.target.value)}
-                  />
+            <div style={{ display: "grid", gap: "0.6rem" }}>
+              {editablePlaceholders.map((key) => (
+                <div key={key}>
+                  <label className="param-label" htmlFor={`param-${key}`}>
+                    {formatOperationLabel(key)}
+                  </label>
+                  <div className="clarification-input">
+                    <input
+                      id={`param-${key}`}
+                      type="text"
+                      placeholder={`Enter ${key}`}
+                      value={params[key] ?? ""}
+                      onChange={(e) => onParamChange(key, e.target.value)}
+                    />
+                  </div>
                 </div>
               ))}
             </div>
           </div>
         )}
+
+        {hasSideEffects && (
+          <div className="safety-note">
+            Dry run uses sample data only — nothing is sent, created, or changed in your Google account until you click Approve &amp; Run for Real.
+          </div>
+        )}
       </div>
 
+      {/* Natural-language tweak box */}
       <div className="card">
-        <div className="card-header">
-          <span className="card-title">Generated Code</span>
+        <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>
+          Want to tweak anything?
+        </span>
+        <div className="refine-row">
+          <input
+            type="text"
+            placeholder='e.g. "limit to 3 emails" or "also add a calendar reminder"'
+            value={refinement}
+            onChange={(e) => setRefinement(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && refinement.trim()) {
+                onRefine(refinement);
+                setRefinement("");
+              }
+            }}
+          />
+          <button
+            className="btn btn-outline"
+            disabled={!refinement.trim()}
+            onClick={() => {
+              onRefine(refinement);
+              setRefinement("");
+            }}
+          >
+            Update
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible code preview */}
+      <div className="card">
+        <div className="card-header" style={{ marginBottom: showCode ? "0.75rem" : 0 }}>
+          <button className="code-toggle" onClick={() => setShowCode((v) => !v)}>
+            {showCode ? "▾" : "▸"} View generated code
+          </button>
           <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
             JavaScript
           </span>
         </div>
-        <pre className="code-block">
-          <code>{automation.code}</code>
-        </pre>
+        {showCode && (
+          <pre className="code-block">
+            <code>{automation.code}</code>
+          </pre>
+        )}
       </div>
 
       <div className="submit-row">
@@ -589,11 +809,15 @@ function ResultPhase({
   automation,
   runResult,
   onApprove,
+  onFixWithAI,
+  onEdit,
   onReset,
 }: {
   automation: AutomationPayload;
   runResult: any;
   onApprove: () => void;
+  onFixWithAI: () => void;
+  onEdit: () => void;
   onReset: () => void;
 }) {
   const isSuccess = runResult.success;
@@ -619,13 +843,11 @@ function ResultPhase({
         <div
           className={`result ${isSuccess ? "result-success" : "result-error"}`}
         >
-          <p className="result-message">
-            {runResult.message}
-          </p>
+          <p className="result-message">{runResult.message}</p>
           {runResult.data && (
             <pre
               className="code-block"
-              style={{ marginTop: "0.75rem", maxHeight: "200px" }}
+              style={{ marginTop: "0.75rem", maxHeight: "260px" }}
             >
               <code>{JSON.stringify(runResult.data, null, 2)}</code>
             </pre>
@@ -649,9 +871,17 @@ function ResultPhase({
         <button className="btn btn-outline" onClick={onReset}>
           ← New Automation
         </button>
+        <button className="btn btn-outline" onClick={onEdit}>
+          Edit
+        </button>
+        {!isSuccess && (
+          <button className="btn btn-primary" onClick={onFixWithAI}>
+            ✨ Fix with AI
+          </button>
+        )}
         {runResult.dryRun && isSuccess && (
           <button className="btn btn-success" onClick={onApprove}>
-            ✅ Approve & Run for Real
+            ✅ Approve &amp; Run for Real
           </button>
         )}
       </div>

@@ -38,19 +38,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
-    const { input, clarificationAnswer } = await req.json();
-    if (!input?.trim()) {
+    const { input, clarificationAnswer, previousBlueprint, refinement } =
+      await req.json();
+    const trimmedInput = typeof input === "string" ? input.trim() : "";
+    const trimmedRefinement = typeof refinement === "string" ? refinement.trim() : "";
+
+    if (!trimmedInput && !(previousBlueprint && trimmedRefinement)) {
       return NextResponse.json(
         { error: "Please describe what you want to automate." },
         { status: 400 }
       );
     }
 
-    // 2. Generate blueprint (or clarification question)
-    let fullPrompt = buildBlueprintPrompt(input);
-    if (clarificationAnswer) {
-      fullPrompt += `\n\nThe user answered your clarification: "${clarificationAnswer}"\nNow create the blueprint based on this clarification.`;
+    // 2. Generate blueprint (or refine an existing one / ask clarification)
+    let fullPrompt: string;
+    if (previousBlueprint && trimmedRefinement) {
+      fullPrompt =
+        `Here is the current automation blueprint:\n\n${JSON.stringify(previousBlueprint, null, 2)}\n\n` +
+        `The user requested this change: "${trimmedRefinement}"\n\n` +
+        `Update the blueprint accordingly and return the full updated blueprint JSON (or ask a clarifying question if the change is ambiguous).`;
+    } else {
+      fullPrompt = buildBlueprintPrompt(trimmedInput);
+      if (clarificationAnswer) {
+        fullPrompt += `\n\nThe user answered your clarification: "${clarificationAnswer}"\nNow create the blueprint based on this clarification.`;
+      }
     }
+
+    const effectiveInput =
+      trimmedInput || `${previousBlueprint?.title ?? "Automation"} — ${trimmedRefinement}`;
 
     const blueprintResponse = await generateJSON<BlueprintResponse>(fullPrompt, {
       systemInstruction: BLUEPRINT_SYSTEM_PROMPT,
@@ -119,7 +134,7 @@ export async function POST(req: NextRequest) {
         const automation = await prisma.automation.create({
           data: {
             userId: session.userId,
-            input,
+            input: effectiveInput,
             blueprint: JSON.stringify(blueprint, null, 2),
             code: cleanCode,
             status: "draft",

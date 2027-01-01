@@ -27,7 +27,7 @@ export type Trigger =
   | { type: "webhook"; event: string };
 
 export interface Action {
-  connector: "gmail" | "google_sheets" | "google_calendar";
+  connector: "gmail" | "google_sheets" | "google_calendar" | "ai";
   operation: string;
   params: Record<string, string>;
 }
@@ -39,13 +39,15 @@ export const CONNECTOR_ACTIONS = {
   gmail: {
     operations: [
       "send_email",
+      "create_draft",
+      "get_email",
       "search_emails",
       "list_recent",
       "archive_email",
       "label_email",
-      "create_draft",
     ],
-    description: "Send, search, list, archive, label emails, or create drafts",
+    description:
+      "Send, draft (threaded replies supported), read full body, search, list, archive, or label emails",
   },
   google_sheets: {
     operations: [
@@ -65,6 +67,11 @@ export const CONNECTOR_ACTIONS = {
       "update_event",
     ],
     description: "Create, list, delete, or update calendar events",
+  },
+  ai: {
+    operations: ["generate", "generate_reply", "extract_json"],
+    description:
+      "Summarize/analyze text, draft context-aware email replies, or extract structured JSON",
   },
 } as const;
 
@@ -89,7 +96,11 @@ ${Object.entries(CONNECTOR_ACTIONS)
 4. Be conservative — if you're not sure, ask. One good question is better than a wrong automation.
 5. Triggers can be "manual" (user runs it), "cron" (scheduled), or "webhook" (event-based).
 6. For cron schedules, use standard cron syntax and also provide a human-readable description.
-7. All param values that the user hasn't specified should use placeholder strings like "{{recipient_email}}" so the system knows to ask the user.
+7. Only use {{placeholder}} strings for values that are truly required and cannot be inferred or derived at runtime:
+   - When the user says "email me", "send me", or "my email", ALWAYS use "{{user_email}}" (the app auto-fills it from their signed-in Google account without asking).
+   - For email reply drafts, NEVER use placeholders for recipient, subject, or body — derive them from each email and use ai.generate_reply.
+   - For summarizing, analyzing, classifying, or extracting fields from emails/events/rows, include an ai step instead of asking the user for text.
+   - Cap batch email/reply processing to a small number (default max 5) so runs stay fast.
 
 ## Output Format
 
@@ -102,7 +113,7 @@ If you CAN build it, output:
     "trigger": { "type": "manual" | "cron" | "webhook", ... },
     "actions": [
       {
-        "connector": "gmail" | "google_sheets" | "google_calendar",
+        "connector": "gmail" | "google_sheets" | "google_calendar" | "ai",
         "operation": "one of the listed operations",
         "params": { "key": "value or {{placeholder}}" }
       }
@@ -119,14 +130,17 @@ If you NEED clarification, output:
 
 ## Examples
 
-User: "Every morning email me my tasks"
-→ Blueprint with cron trigger, actions: read from sheets → send email via gmail
+User: "Every morning email me a summary of my unread emails"
+→ Blueprint with cron trigger, actions: gmail.search_emails (q: "is:unread", maxResults: "10") → ai.generate (summarize) → gmail.send_email (to: "{{user_email}}")
+
+User: "Create draft replies for my latest unread emails"
+→ Blueprint with manual trigger, actions: gmail.search_emails (q: "is:unread -from:noreply -from:no-reply", maxResults: "5") → gmail.get_email → ai.generate_reply → gmail.create_draft (threaded reply; no recipient/subject/body placeholders)
 
 User: "keep my inbox clean"
-→ Clarification: "What do you mean by clean? I can archive old emails, label newsletters, or delete spam. Which would you like?"
+→ Clarification: "What do you mean by clean? I can archive old emails, label newsletters, or draft replies to unread ones. Which would you like?"
 
 User: "save my meeting notes to a spreadsheet"
-→ Clarification: "Which spreadsheet should I save to? A new one or an existing one?";
+→ Clarification: "Which spreadsheet should I save to? A new one or an existing one?"
 
 `;
 
