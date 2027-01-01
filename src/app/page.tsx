@@ -6,7 +6,7 @@
  * One page. One flow.
  * Type a sentence → see a preview → approve → run.
  */
-
+export const dynamic = 'force-dynamic';
 import { useState } from "react";
 import { useSession, signIn, signOut, SessionProvider } from "next-auth/react";
 
