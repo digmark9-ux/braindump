@@ -1,5 +1,7 @@
 import { type NextAuthOptions } from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
+import { prisma } from "./db";
+import { encryptSecret, refreshGoogleAccessToken } from "./crypto";
 
 export const authOptions: NextAuthOptions = {
   providers: [
@@ -36,7 +38,7 @@ export const authOptions: NextAuthOptions = {
       }
       return session;
     },
-    async jwt({ token, account }) {
+    async jwt({ token, account, user }) {
       if (account) {
         token.accessToken = account.access_token;
         token.refreshToken = account.refresh_token;
@@ -44,6 +46,31 @@ export const authOptions: NextAuthOptions = {
           ? account.expires_at * 1000
           : Date.now() + 3600 * 1000;
         delete token.error;
+
+        // Save encrypted refresh token for background cron runs when Postgres is configured
+        if (account.refresh_token && token.sub && process.env.DATABASE_URL) {
+          try {
+            const encryptedRefreshToken = encryptSecret(account.refresh_token);
+            await prisma.user.upsert({
+              where: { id: token.sub },
+              update: {
+                encryptedRefreshToken,
+                email: user?.email ?? undefined,
+                name: user?.name ?? undefined,
+                image: user?.image ?? undefined,
+              },
+              create: {
+                id: token.sub,
+                email: user?.email ?? null,
+                name: user?.name ?? null,
+                image: user?.image ?? null,
+                encryptedRefreshToken,
+              },
+            });
+          } catch (dbErr) {
+            console.warn("[auth] Could not persist encrypted refresh token:", dbErr);
+          }
+        }
         return token;
       }
 
@@ -59,25 +86,12 @@ export const authOptions: NextAuthOptions = {
       }
 
       try {
-        const res = await fetch("https://oauth2.googleapis.com/token", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            client_id: process.env.GOOGLE_CLIENT_ID ?? "",
-            client_secret: process.env.GOOGLE_CLIENT_SECRET ?? "",
-            grant_type: "refresh_token",
-            refresh_token: token.refreshToken,
-          }),
-        });
-        const refreshed = await res.json();
-        if (!res.ok) {
-          throw new Error(refreshed.error_description || refreshed.error || "Token refresh failed");
-        }
+        const refreshed = await refreshGoogleAccessToken(token.refreshToken);
         return {
           ...token,
-          accessToken: refreshed.access_token,
-          accessTokenExpires: Date.now() + refreshed.expires_in * 1000,
-          refreshToken: refreshed.refresh_token ?? token.refreshToken,
+          accessToken: refreshed.accessToken,
+          accessTokenExpires: Date.now() + refreshed.expiresIn * 1000,
+          refreshToken: refreshed.refreshToken ?? token.refreshToken,
           error: undefined,
         };
       } catch (err) {

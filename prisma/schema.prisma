@@ -52,12 +52,13 @@ model VerificationToken {
 // ─── Core App Tables ─────────────────────────────────────────
 
 model User {
-  id            String    @id @default(cuid())
-  name          String?
-  email         String?   @unique
-  emailVerified DateTime?
-  image         String?
-  createdAt     DateTime  @default(now())
+  id                    String    @id @default(cuid())
+  name                  String?
+  email                 String?   @unique
+  emailVerified         DateTime?
+  image                 String?
+  encryptedRefreshToken String?   @db.Text // AES-256-GCM encrypted Google refresh token for cron runs
+  createdAt             DateTime  @default(now())
 
   accounts    Account[]
   sessions    Session[]
@@ -83,21 +84,25 @@ model UserPreference {
 
 /// A task or automation created from plain English.
 model Automation {
-  id         String    @id @default(cuid())
-  userId     String
-  input      String    @db.Text // Original plain-English input
-  blueprint  String    @db.Text // JSON blueprint (mode + trigger + actions)
-  code       String    @db.Text // Generated executable JS script
-  status     String    @default("draft") // draft | approved | active | paused | error
-  lastError  String?   @db.Text
-  lastRunAt  DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id            String    @id @default(cuid())
+  userId        String
+  input         String    @db.Text // Original plain-English input
+  blueprint     String    @db.Text // JSON blueprint (mode + trigger + actions)
+  code          String    @db.Text // Generated executable JS script
+  status        String    @default("draft") // draft | approved | active | paused | error
+  schedule      String?   // 5-field cron expression for scheduled Automations
+  scheduleLabel String?   // Human-readable schedule (e.g. "Every morning at 8am")
+  nextRunAt     DateTime? // Next UTC timestamp to execute
+  lastError     String?   @db.Text
+  lastRunAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   runs Run[]
 
   @@index([userId, updatedAt])
+  @@index([status, nextRunAt])
 }
 
 /// One execution of a task or automation (dry-run or real).

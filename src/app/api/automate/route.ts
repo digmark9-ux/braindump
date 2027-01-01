@@ -19,6 +19,7 @@ import { generate, generateJSON } from "@/lib/gemini";
 import { createAutomationToken } from "@/lib/automation-token";
 import { buildPreferenceInstruction, sanitizePreferences } from "@/lib/preferences";
 import { formatFewShotBlock, getFewShotExamples } from "@/lib/learning";
+import { computeNextRunAt, isValidCron } from "@/lib/schedule";
 import {
   BlueprintResponse,
   BLUEPRINT_SYSTEM_PROMPT,
@@ -140,7 +141,24 @@ export async function POST(req: NextRequest) {
     // 5. Always issue a signed token so execution works even without a DB
     const token = createAutomationToken(session.userId, cleanCode);
 
-    // 6. Persist to database if available (e.g. local SQLite or Postgres on Vercel)
+    // Compute cron schedule fields when creating a scheduled Automation
+    const userPrefs = sanitizePreferences(preferences);
+    const triggerCron =
+      mode === "automation" &&
+      blueprint.trigger?.type === "cron" &&
+      typeof blueprint.trigger.schedule === "string" &&
+      isValidCron(blueprint.trigger.schedule)
+        ? blueprint.trigger.schedule.trim()
+        : null;
+    const scheduleLabel =
+      triggerCron && blueprint.trigger.type === "cron"
+        ? blueprint.trigger.humanReadable
+        : null;
+    const nextRunAt = triggerCron
+      ? computeNextRunAt(triggerCron, new Date(), userPrefs.timezone)
+      : null;
+
+    // 6. Persist to database if available (Postgres on Vercel)
     let automationId: string | undefined;
     let persisted = false;
 
@@ -169,6 +187,9 @@ export async function POST(req: NextRequest) {
             blueprint: JSON.stringify(blueprint, null, 2),
             code: cleanCode,
             status: "draft",
+            schedule: triggerCron,
+            scheduleLabel,
+            nextRunAt,
           },
         });
         automationId = automation.id;
@@ -190,6 +211,9 @@ export async function POST(req: NextRequest) {
         token,
         persisted,
         mode,
+        schedule: triggerCron,
+        scheduleLabel,
+        nextRunAt: nextRunAt?.toISOString() ?? null,
         title: blueprint.title,
         description: blueprint.description,
         blueprint,

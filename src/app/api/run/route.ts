@@ -15,6 +15,8 @@ import { prisma } from "@/lib/db";
 import { verifyAutomationToken } from "@/lib/automation-token";
 import { buildContext, TraceCollector } from "@/lib/connectors";
 import { executeScript } from "@/lib/sandbox/execute";
+import { computeNextRunAt } from "@/lib/schedule";
+import { sanitizePreferences } from "@/lib/preferences";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -94,6 +96,7 @@ export async function POST(req: NextRequest) {
 
     // Log the run if this automation is persisted in the DB
     let runId = `run-${Date.now()}`;
+    let updatedNextRunAt: string | undefined;
     if (persistedId) {
       try {
         const run = await prisma.run.create({
@@ -107,12 +110,26 @@ export async function POST(req: NextRequest) {
         });
         runId = run.id;
 
+        const existingAuto = await prisma.automation.findUnique({
+          where: { id: persistedId },
+          select: { schedule: true },
+        });
+        const prefs = sanitizePreferences(preferences);
+        const nextRunAt =
+          !dryRun && result.success && existingAuto?.schedule
+            ? computeNextRunAt(existingAuto.schedule, new Date(), prefs.timezone)
+            : undefined;
+        if (nextRunAt) {
+          updatedNextRunAt = nextRunAt.toISOString();
+        }
+
         await prisma.automation.update({
           where: { id: persistedId },
           data: {
             lastRunAt: new Date(),
             lastError: result.success ? null : result.message,
             ...(dryRun ? {} : { status: result.success ? "active" : "error" }),
+            ...(nextRunAt !== undefined ? { nextRunAt } : {}),
           },
         });
       } catch (dbError) {
@@ -126,6 +143,7 @@ export async function POST(req: NextRequest) {
       trace: steps,
       durationMs,
       dryRun,
+      ...(updatedNextRunAt ? { nextRunAt: updatedNextRunAt } : {}),
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);

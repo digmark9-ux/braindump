@@ -49,6 +49,9 @@ interface AutomationPayload {
   token?: string;
   persisted?: boolean;
   mode?: ExecutionMode;
+  schedule?: string | null;
+  scheduleLabel?: string | null;
+  nextRunAt?: string | null;
   title: string;
   description: string;
   blueprint: any;
@@ -56,7 +59,7 @@ interface AutomationPayload {
 }
 
 interface SavedAutomation extends AutomationPayload {
-  status: "draft" | "tested" | "active" | "error";
+  status: "draft" | "tested" | "active" | "paused" | "error";
   lastRunAt: string | null;
   runCount: number;
   updatedAt: string;
@@ -152,6 +155,25 @@ function formatRelativeTime(iso: string | null): string {
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
   return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function formatNextRun(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const diffMs = date.getTime() - Date.now();
+  if (diffMs <= 60_000) return "Due soon";
+  if (diffMs < 3_600_000) return `In ${Math.ceil(diffMs / 60_000)}m`;
+  if (diffMs < 86_400_000) {
+    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  return date.toLocaleDateString([], {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 // ─── Landing / Auth Gate ──────────────────────────────────────
@@ -424,7 +446,9 @@ function MainApp({ session }: { session: any }) {
           byId.set(remote.id, {
             ...remote,
             status:
-              remote.status === "active" || remote.status === "error"
+              remote.status === "active" ||
+              remote.status === "paused" ||
+              remote.status === "error"
                 ? remote.status
                 : remote.runCount > 0
                 ? "tested"
@@ -445,13 +469,30 @@ function MainApp({ session }: { session: any }) {
   const upsertSavedAutomation = useCallback(
     (
       automation: AutomationPayload,
-      patch?: Partial<Pick<SavedAutomation, "status" | "lastRunAt" | "runCount">>
+      patch?: Partial<
+        Pick<
+          SavedAutomation,
+          "status" | "lastRunAt" | "runCount" | "schedule" | "scheduleLabel" | "nextRunAt"
+        >
+      >
     ) => {
       setSavedAutomations((prev) => {
         const existing = prev.find((a) => a.id === automation.id);
         const now = new Date().toISOString();
         const nextItem: SavedAutomation = {
           ...automation,
+          schedule:
+            patch?.schedule !== undefined
+              ? patch.schedule
+              : automation.schedule ?? existing?.schedule ?? null,
+          scheduleLabel:
+            patch?.scheduleLabel !== undefined
+              ? patch.scheduleLabel
+              : automation.scheduleLabel ?? existing?.scheduleLabel ?? null,
+          nextRunAt:
+            patch?.nextRunAt !== undefined
+              ? patch.nextRunAt
+              : automation.nextRunAt ?? existing?.nextRunAt ?? null,
           status: patch?.status ?? existing?.status ?? "draft",
           lastRunAt: patch?.lastRunAt ?? existing?.lastRunAt ?? null,
           runCount:
@@ -467,6 +508,75 @@ function MainApp({ session }: { session: any }) {
     },
     [persistLocal]
   );
+
+  const handleTogglePause = async (item: SavedAutomation) => {
+    const targetStatus: "active" | "paused" =
+      item.status === "paused" ? "active" : "paused";
+
+    // Optimistically update local UI + storage
+    setSavedAutomations((prev) => {
+      const next = prev.map((a) =>
+        a.id === item.id
+          ? {
+              ...a,
+              status: targetStatus,
+              nextRunAt: targetStatus === "paused" ? null : a.nextRunAt ?? null,
+              updatedAt: new Date().toISOString(),
+            }
+          : a
+      );
+      persistLocal(next);
+      return next;
+    });
+
+    try {
+      const res = await fetch(`/api/automations/${encodeURIComponent(item.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: targetStatus }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        // Revert optimistic update on failure
+        setSavedAutomations((prev) => {
+          const reverted = prev.map((a) => (a.id === item.id ? item : a));
+          persistLocal(reverted);
+          return reverted;
+        });
+        setErrorMessage({
+          title: data?.error || "Could not update automation schedule.",
+          details: data?.details,
+        });
+        return;
+      }
+      if (data?.persisted) {
+        setSavedAutomations((prev) => {
+          const synced = prev.map((a) =>
+            a.id === item.id
+              ? {
+                  ...a,
+                  status: data.status as SavedAutomation["status"],
+                  nextRunAt: data.nextRunAt ?? null,
+                  updatedAt: new Date().toISOString(),
+                }
+              : a
+          );
+          persistLocal(synced);
+          return synced;
+        });
+      }
+    } catch (error) {
+      setSavedAutomations((prev) => {
+        const reverted = prev.map((a) => (a.id === item.id ? item : a));
+        persistLocal(reverted);
+        return reverted;
+      });
+      setErrorMessage({
+        title: "Could not update automation schedule.",
+        details: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
 
   const handleDeleteSaved = async (id: string) => {
     setSavedAutomations((prev) => {
@@ -700,6 +810,7 @@ function MainApp({ session }: { session: any }) {
         status: !result.success ? "error" : dryRun ? "tested" : "active",
         lastRunAt: new Date().toISOString(),
         runCount: (existing?.runCount ?? 0) + 1,
+        ...(result.nextRunAt !== undefined ? { nextRunAt: result.nextRunAt } : {}),
       });
 
       setState({
@@ -930,6 +1041,7 @@ function MainApp({ session }: { session: any }) {
                   item={item}
                   onOpen={() => handleOpenSaved(item)}
                   onQuickRun={() => executeRun(item, true)}
+                  onTogglePause={() => handleTogglePause(item)}
                   onDelete={() => handleDeleteSaved(item.id)}
                 />
               ))}
@@ -1069,6 +1181,7 @@ function MainApp({ session }: { session: any }) {
                         item={item}
                         onOpen={() => handleOpenSaved(item)}
                         onQuickRun={() => executeRun(item, true)}
+                        onTogglePause={() => handleTogglePause(item)}
                         onDelete={() => handleDeleteSaved(item.id)}
                       />
                     ))}
@@ -1417,18 +1530,36 @@ function SavedAutomationCard({
   item,
   onOpen,
   onQuickRun,
+  onTogglePause,
   onDelete,
 }: {
   item: SavedAutomation;
   onOpen: () => void;
   onQuickRun: () => void;
+  onTogglePause: () => void;
   onDelete: () => void;
 }) {
   const mode = getItemMode(item);
   const connectors = getUniqueConnectors(item.blueprint);
+  const isScheduled = Boolean(
+    item.schedule || item.scheduleLabel || item.blueprint?.trigger?.type === "cron"
+  );
+  const scheduleText =
+    item.scheduleLabel ||
+    (item.blueprint?.trigger?.type === "cron"
+      ? item.blueprint.trigger.humanReadable
+      : null);
+  const nextRunText =
+    item.status === "active" ? formatNextRun(item.nextRunAt) : null;
+  const canTogglePause =
+    mode === "automation" &&
+    (item.status === "active" || item.status === "paused" || isScheduled);
+
   const badgeClass =
     item.status === "active"
       ? "badge-success"
+      : item.status === "paused"
+      ? "badge-muted"
       : item.status === "tested"
       ? "badge-dry-run"
       : item.status === "error"
@@ -1439,6 +1570,8 @@ function SavedAutomationCard({
       ? mode === "task"
         ? "Ran"
         : "Live"
+      : item.status === "paused"
+      ? "Paused"
       : item.status === "tested"
       ? "Previewed"
       : item.status === "error"
@@ -1457,6 +1590,22 @@ function SavedAutomationCard({
         </div>
       </div>
       <p className="auto-card-desc">{item.description}</p>
+      {scheduleText && (
+        <div
+          style={{
+            fontSize: "0.75rem",
+            color: "var(--text-muted)",
+            marginBottom: "0.35rem",
+          }}
+        >
+          ⏰ {scheduleText}
+          {item.status === "paused"
+            ? " · Paused"
+            : nextRunText
+            ? ` · Next: ${nextRunText}`
+            : ""}
+        </div>
+      )}
       <div className="auto-card-meta">
         {connectors.map((c) => (
           <span key={c} className={`flow-connector connector-${c}`}>
@@ -1470,6 +1619,11 @@ function SavedAutomationCard({
         <button className="btn btn-primary btn-sm" onClick={onQuickRun}>
           {mode === "automation" ? "▶ Test" : "▶ Run"}
         </button>
+        {canTogglePause && (
+          <button className="btn btn-outline btn-sm" onClick={onTogglePause}>
+            {item.status === "paused" ? "Resume" : "Pause"}
+          </button>
+        )}
         <button className="btn btn-outline btn-sm" onClick={onOpen}>
           Open
         </button>
@@ -1588,9 +1742,13 @@ function PreviewPhase({
             {mode === "task"
               ? "Once, right now (after you confirm)"
               : automation.blueprint?.trigger?.type === "cron"
-              ? `${automation.blueprint.trigger.humanReadable} (manual trigger enabled in V0)`
+              ? `${automation.blueprint.trigger.humanReadable} — runs automatically via /api/cron/run when Postgres & CRON_SECRET are configured${
+                  formatNextRun(automation.nextRunAt)
+                    ? ` (next: ${formatNextRun(automation.nextRunAt)})`
+                    : ""
+                }`
               : automation.blueprint?.trigger?.type === "webhook"
-              ? `On webhook: ${automation.blueprint.trigger.event} (manual trigger enabled in V0)`
+              ? `On webhook: ${automation.blueprint.trigger.event} (manual trigger for now)`
               : "Recurring / on demand"}
           </span>
         </div>
