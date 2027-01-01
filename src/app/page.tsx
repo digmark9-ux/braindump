@@ -9,15 +9,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession, signIn, signOut, SessionProvider } from "next-auth/react";
-import {
-  PROMPT_TEMPLATES,
-  TEMPLATE_CATEGORIES,
-  type TemplateCategory,
-} from "@/lib/templates";
+import { PROMPT_TEMPLATES } from "@/lib/templates";
 import type { TraceStep } from "@/lib/connectors/trace";
 import ResultView from "@/components/ResultView";
 import InteractiveInbox from "@/components/InteractiveInbox";
 import SpotlightTour, { type TourStep } from "@/components/SpotlightTour";
+import CapabilityAdvisor from "@/components/CapabilityAdvisor";
 import {
   DEFAULT_USER_PREFERENCES,
   sanitizePreferences,
@@ -530,9 +527,6 @@ function MainApp({ session }: { session: any }) {
   const [savedAutomations, setSavedAutomations] = useState<SavedAutomation[]>([]);
   const [preferredMode, setPreferredMode] = useState<ModeFilter>("all");
   const [savedFilter, setSavedFilter] = useState<ModeFilter>("all");
-  const [templateModeFilter, setTemplateModeFilter] = useState<ModeFilter>("all");
-  const [category, setCategory] = useState<TemplateCategory>("all");
-  const [searchQuery, setSearchQuery] = useState("");
   const [isListening, setIsListening] = useState(false);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
   const [showPrefs, setShowPrefs] = useState(false);
@@ -610,44 +604,38 @@ function MainApp({ session }: { session: any }) {
     () => [
       {
         selector: '[data-tour="mode-switch"]',
-        icon: "⚡",
         title: "Tasks vs Automations",
         body: "Use Auto to let BrainDump decide, pick Task for a one-time action right now, or Automation for recurring scheduled workflows.",
         padding: 6,
       },
       {
         selector: '[data-tour="composer"]',
-        icon: "✨",
-        title: "Describe it — or speak it",
-        body: "Type in plain English (or click Speak). Every request previews its steps first and can dry-run safely before touching your Gmail, Calendar, or Sheets.",
+        title: "Describe what you need",
+        body: "Type in plain English (or click Speak). Every request previews its steps first and can dry-run safely before touching Gmail, Calendar, or Sheets.",
         padding: 8,
       },
       {
-        selector: '[data-tour="prompt-library"]',
-        icon: "📚",
-        title: "Start with ready-made prompts",
-        body: 'Browse curated tasks and automations below — including "Seed Diverse Demo Inbox" to send yourself 8 realistic test emails first.',
+        selector: '[data-tour="advisor"]',
+        title: "Ask what I can do",
+        body: "Not sure if something is supported? Ask right here — I'll answer honestly and give you ready-to-run suggestions.",
         padding: 8,
       },
       {
         selector: '[data-tour="nav-inbox"]',
-        icon: "📬",
-        title: "Interactive Inbox triage",
-        body: "Skip reading every email. BrainDump summarizes key points, asks a short question, and gives you one-click actions (archive, threaded draft, calendar, or Sheet) with Undo.",
+        title: "Inbox triage",
+        body: "Get crisp summaries, a short question per email, and one-click actions (archive, Trash with Undo, star, label, reply, calendar, or Sheet).",
         padding: 6,
       },
       {
         selector: '[data-tour="nav-library"]',
-        icon: "🗂️",
-        title: "Your saved Library",
-        body: "Re-run saved tasks, view upcoming cron schedules, or Pause and Resume recurring automations anytime.",
+        title: "Your Library",
+        body: "Re-run saved tasks, view cron schedules, or Pause and Resume recurring automations anytime.",
         padding: 6,
       },
       {
         selector: '[data-tour="prefs-btn"]',
-        icon: "⚙",
-        title: "Memory, preferences & replay",
-        body: "Set your timezone, tone, and custom instructions here — BrainDump learns your habits over time. Click the ? icon next to it anytime to replay this tour.",
+        title: "Preferences & replay",
+        body: "Set your timezone, tone, and custom instructions here. Click the ? icon beside it anytime to replay this tour.",
         padding: 8,
         ctaLabel: "Load demo inbox prompt",
         onCta: handleLoadDemoPrompt,
@@ -988,21 +976,6 @@ function MainApp({ session }: { session: any }) {
     recognition.start();
   };
 
-  const filteredTemplates = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return PROMPT_TEMPLATES.filter((tpl) => {
-      const tplMode: ExecutionMode = tpl.trigger === "cron" ? "automation" : "task";
-      if (templateModeFilter !== "all" && tplMode !== templateModeFilter) return false;
-      if (category !== "all" && tpl.category !== category) return false;
-      if (!q) return true;
-      return (
-        tpl.title.toLowerCase().includes(q) ||
-        tpl.prompt.toLowerCase().includes(q) ||
-        tpl.connectors.some((c) => c.toLowerCase().includes(q))
-      );
-    });
-  }, [category, searchQuery, templateModeFilter]);
-
   const filteredSaved = useMemo(() => {
     if (savedFilter === "all") return savedAutomations;
     return savedAutomations.filter((item) => getItemMode(item) === savedFilter);
@@ -1250,7 +1223,6 @@ function MainApp({ session }: { session: any }) {
       {/* Top Navigation Bar */}
       <nav className="topbar">
         <button className="brand" onClick={handleReset}>
-          <span>🧠</span>
           <span>BrainDump</span>
         </button>
 
@@ -1393,14 +1365,13 @@ function MainApp({ session }: { session: any }) {
           )}
           {filteredSaved.length === 0 ? (
             <div className="empty-state">
-              <div style={{ fontSize: "1.8rem" }}>✨</div>
               <p>
                 {savedAutomations.length === 0
-                  ? "Nothing saved yet. Run a one-time task or build your first automation."
+                  ? "Nothing saved yet. Run a task or build an automation."
                   : `No ${savedFilter === "task" ? "tasks" : "automations"} saved yet.`}
               </p>
-              <button className="btn btn-primary" onClick={handleReset}>
-                Create Something
+              <button className="btn btn-primary btn-sm" onClick={handleReset}>
+                New
               </button>
             </div>
           ) : (
@@ -1424,19 +1395,13 @@ function MainApp({ session }: { session: any }) {
           {state.phase === "input" && (
             <>
               <div className="hero">
-                <div className="hero-badge">
-                  <span className="hero-dot" />
-                  <span>Connected to Google Workspace &amp; Gemini AI</span>
-                </div>
                 <h1>Run a task once, or automate it.</h1>
                 <p>
-                  One-time <strong>tasks</strong> run right now (like sending emails or
-                  summarizing your inbox). <strong>Automations</strong> run on a schedule
-                  or trigger.
+                  Describe what you want in plain English. Preview every step safely before anything runs live.
                 </p>
               </div>
 
-              {/* Glowing Composer */}
+              {/* Plain Composer */}
               <div className="composer-card" data-tour="composer">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", marginBottom: "0.45rem", flexWrap: "wrap" }}>
                   <div className="mode-switch" data-tour="mode-switch" role="group" aria-label="Execution mode">
@@ -1462,12 +1427,12 @@ function MainApp({ session }: { session: any }) {
                       Automation
                     </button>
                   </div>
-                  <span style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
+                  <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
                     {preferredMode === "task"
-                      ? "Runs once right now"
+                      ? "Runs once"
                       : preferredMode === "automation"
-                      ? "Recurring or event-driven"
-                      : "BrainDump detects Task vs Automation automatically"}
+                      ? "Runs on a schedule"
+                      : "Auto-detect"}
                   </span>
                 </div>
 
@@ -1475,10 +1440,10 @@ function MainApp({ session }: { session: any }) {
                   className="input-box"
                   placeholder={
                     preferredMode === "task"
-                      ? 'Task: "Draft replies to my latest 3 unread emails"'
+                      ? "Draft replies to my latest 3 unread emails"
                       : preferredMode === "automation"
-                      ? 'Automation: "Every morning at 8am, email me a summary of my unread emails"'
-                      : 'Try: "Draft replies to my latest 3 emails" or "Every morning at 8am, email me a summary"'
+                      ? "Every morning at 8am, email me a summary of my unread emails"
+                      : "Tell BrainDump what to do with Gmail, Calendar, or Sheets..."
                   }
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
@@ -1496,10 +1461,9 @@ function MainApp({ session }: { session: any }) {
                       onClick={handleToggleVoice}
                       title="Dictate your request"
                     >
-                      <span>{isListening ? "⏹" : "🎤"}</span>
-                      <span>{isListening ? "Listening..." : "Speak"}</span>
+                      <span>{isListening ? "Stop" : "Speak"}</span>
                     </button>
-                    <span className="shortcut-hint">⌘ / Ctrl + Enter</span>
+                    <span className="shortcut-hint">Cmd / Ctrl + Enter</span>
                   </div>
                   <button
                     className="btn btn-primary"
@@ -1507,45 +1471,44 @@ function MainApp({ session }: { session: any }) {
                     onClick={() => handleSubmit(input)}
                   >
                     {preferredMode === "task"
-                      ? "✨ Run Task"
+                      ? "Run Task"
                       : preferredMode === "automation"
-                      ? "✨ Build Automation"
-                      : "✨ Build"}
+                      ? "Build Automation"
+                      : "Build"}
                   </button>
                 </div>
               </div>
 
-              {/* Interactive Inbox Callout */}
-              <div className="inbox-callout">
-                <div>
-                  <strong>📬 Interactive Inbox</strong>
-                  <p>
-                    Skip reading every email — get the best points, a short AI question,
-                    and one-click actions (archive, threaded draft, calendar, or Sheet).
-                  </p>
-                </div>
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={() => setTab("inbox")}
-                >
-                  Open Inbox →
-                </button>
-              </div>
+              {/* Ask what BrainDump can do */}
+              <CapabilityAdvisor
+                onSelectPrompt={(prompt, mode, runNow) => {
+                  setPreferredMode(mode);
+                  setInput(prompt);
+                  if (runNow) {
+                    handleSubmit(prompt, undefined, mode);
+                  } else {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }
+                }}
+                onOpenInbox={() => setTab("inbox")}
+              />
 
-              {/* Recent saved strip */}
+              {/* Compact recent strip */}
               {savedAutomations.length > 0 && (
                 <div className="section-block">
                   <div className="section-head">
-                    <h2>Recent</h2>
+                    <h2 style={{ fontSize: "0.86rem", color: "var(--text-muted)", fontWeight: 500 }}>
+                      Recent
+                    </h2>
                     <button
                       className="link-btn"
                       onClick={() => setTab("automations")}
                     >
-                      View library ({savedAutomations.length}) →
+                      View all ({savedAutomations.length})
                     </button>
                   </div>
                   <div className="auto-grid">
-                    {savedAutomations.slice(0, 4).map((item) => (
+                    {savedAutomations.slice(0, 2).map((item) => (
                       <SavedAutomationCard
                         key={item.id}
                         item={item}
@@ -1558,110 +1521,6 @@ function MainApp({ session }: { session: any }) {
                   </div>
                 </div>
               )}
-
-              {/* Categorized Prompt Library */}
-              <div className="section-block">
-                <div className="section-head" data-tour="prompt-library">
-                  <h2>Prompt Library ({filteredTemplates.length})</h2>
-                  <div className="mode-switch" role="group" aria-label="Filter prompt type">
-                    <button
-                      type="button"
-                      className={`mode-pill ${templateModeFilter === "all" ? "active" : ""}`}
-                      onClick={() => setTemplateModeFilter("all")}
-                    >
-                      All
-                    </button>
-                    <button
-                      type="button"
-                      className={`mode-pill mode-task ${templateModeFilter === "task" ? "active" : ""}`}
-                      onClick={() => setTemplateModeFilter("task")}
-                    >
-                      Tasks
-                    </button>
-                    <button
-                      type="button"
-                      className={`mode-pill mode-automation ${templateModeFilter === "automation" ? "active" : ""}`}
-                      onClick={() => setTemplateModeFilter("automation")}
-                    >
-                      Automations
-                    </button>
-                  </div>
-                </div>
-
-                <div className="library-controls">
-                  <div className="filter-pills">
-                    {TEMPLATE_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat.id}
-                        className={`filter-pill ${category === cat.id ? "active" : ""}`}
-                        onClick={() => setCategory(cat.id)}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="text"
-                    className="library-search"
-                    placeholder="Search prompts..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                </div>
-
-                <div className="templates">
-                  {filteredTemplates.map((tpl) => {
-                    const tplMode: ExecutionMode =
-                      tpl.trigger === "cron" ? "automation" : "task";
-                    return (
-                      <div key={tpl.id} className="template-card">
-                        <div className="template-head">
-                          <span className="template-title">{tpl.title}</span>
-                          <span
-                            className={`badge ${
-                              tplMode === "automation" ? "badge-automation" : "badge-task"
-                            }`}
-                          >
-                            {tplMode === "automation" ? "Automation" : "Task"}
-                          </span>
-                        </div>
-                        <p className="template-prompt">{tpl.prompt}</p>
-                        <div className="template-foot">
-                          <div className="connector-row">
-                            {tpl.connectors.map((c) => (
-                              <span key={c} className={`flow-connector connector-${c}`}>
-                                {formatConnectorLabel(c)}
-                              </span>
-                            ))}
-                          </div>
-                          <div style={{ display: "inline-flex", gap: "0.35rem" }}>
-                            <button
-                              className="btn btn-outline btn-sm"
-                              onClick={() => {
-                                setPreferredMode(tplMode);
-                                setInput(tpl.prompt);
-                                window.scrollTo({ top: 0, behavior: "smooth" });
-                              }}
-                            >
-                              Use
-                            </button>
-                            <button
-                              className="btn btn-primary btn-sm"
-                              onClick={() => {
-                                setPreferredMode(tplMode);
-                                setInput(tpl.prompt);
-                                handleSubmit(tpl.prompt, undefined, tplMode);
-                              }}
-                            >
-                              {tplMode === "automation" ? "Build →" : "Run →"}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
             </>
           )}
 
@@ -1985,7 +1844,7 @@ function SavedAutomationCard({
             marginBottom: "0.35rem",
           }}
         >
-          ⏰ {scheduleText}
+          {scheduleText}
           {item.status === "paused"
             ? " · Paused"
             : nextRunText
@@ -2004,7 +1863,7 @@ function SavedAutomationCard({
       </div>
       <div className="auto-card-actions">
         <button className="btn btn-primary btn-sm" onClick={onQuickRun}>
-          {mode === "automation" ? "▶ Test" : "▶ Run"}
+          {mode === "automation" ? "Test" : "Run"}
         </button>
         {canTogglePause && (
           <button className="btn btn-outline btn-sm" onClick={onTogglePause}>
@@ -2037,7 +1896,7 @@ function ClarificationPhase({
 
   return (
     <div className="clarification">
-      <p>🤔 {state.question}</p>
+      <p>{state.question}</p>
       {state.options && (
         <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap" }}>
           {state.options.map((opt) => (
@@ -2287,7 +2146,7 @@ function PreviewPhase({
           ← Home
         </button>
         <button className="btn btn-primary" onClick={onDryRun}>
-          {mode === "task" ? "▶ Preview Task" : "▶ Test Automation"}
+          {mode === "task" ? "Preview Task" : "Test Automation"}
         </button>
       </div>
     </>
