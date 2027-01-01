@@ -12,6 +12,7 @@ const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? "");
 const MODEL_CHAIN = ["gemini-3.8-flash", "gemini-3.5-flash-lite"] as const;
 const MAX_ATTEMPTS_PER_MODEL = 2;
 const RETRY_DELAY_MS = 1_000;
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export interface GenerationOptions {
   /** Temperature 0-1. Lower = more deterministic (good for code gen). */
@@ -38,7 +39,7 @@ function isRetryableError(error: unknown): boolean {
 
   // Network failures may not include an HTTP status.
   if (!(error instanceof Error)) return false;
-  return /fetch|network|socket|timeout|ECONNRESET|ETIMEDOUT/i.test(
+  return /fetch|network|socket|timeout|abort|ECONNRESET|ETIMEDOUT/i.test(
     error.message
   );
 }
@@ -52,14 +53,17 @@ async function generateWithModel(
   prompt: string,
   options: GenerationOptions
 ): Promise<string> {
-  const model = genAI.getGenerativeModel({
-    model: modelName,
-    systemInstruction: options.systemInstruction,
-    generationConfig: {
-      temperature: options.temperature ?? 0.4,
-      ...(options.jsonMode && { responseMimeType: "application/json" }),
+  const model = genAI.getGenerativeModel(
+    {
+      model: modelName,
+      systemInstruction: options.systemInstruction,
+      generationConfig: {
+        temperature: options.temperature ?? 0.4,
+        ...(options.jsonMode && { responseMimeType: "application/json" }),
+      },
     },
-  });
+    { timeout: REQUEST_TIMEOUT_MS }
+  );
 
   const result = await model.generateContent(prompt);
   return result.response.text();
