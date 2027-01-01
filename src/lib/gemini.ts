@@ -9,7 +9,7 @@ const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? "");
 
 // ─── Model selection ─────────────────────────────────────────
 // gemini-2.0-flash is fast + cheap (free tier). Upgrade to pro if quality lacks.
-const MODEL_NAME = "gemini-2.0-flash";
+const MODEL_NAME = "gemini-3.8-flash";
 
 export interface GenerationOptions {
   /** Temperature 0-1. Lower = more deterministic (good for code gen). */
