@@ -282,20 +282,49 @@ function MainApp({ session }: { session: any }) {
       typeof Intl !== "undefined"
         ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
         : "UTC";
+    let localPrefs: UserPreferences = {
+      ...DEFAULT_USER_PREFERENCES,
+      timezone: detectedTz,
+    };
     try {
       const raw = localStorage.getItem(prefsKey);
       if (raw) {
         const parsed = sanitizePreferences(JSON.parse(raw));
-        setPreferences({
+        localPrefs = {
           ...parsed,
-          timezone: parsed.timezone && parsed.timezone !== "UTC" ? parsed.timezone : detectedTz,
-        });
-        return;
+          timezone:
+            parsed.timezone && parsed.timezone !== "UTC"
+              ? parsed.timezone
+              : detectedTz,
+        };
       }
     } catch {
       // ignore corrupted preferences
     }
-    setPreferences({ ...DEFAULT_USER_PREFERENCES, timezone: detectedTz });
+    setPreferences(localPrefs);
+
+    // Sync from Postgres if DATABASE_URL is configured
+    fetch("/api/preferences")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.persisted && data.preferences) {
+          const remote = sanitizePreferences(data.preferences);
+          const merged: UserPreferences = {
+            ...remote,
+            timezone:
+              remote.timezone && remote.timezone !== "UTC"
+                ? remote.timezone
+                : detectedTz,
+          };
+          setPreferences(merged);
+          try {
+            localStorage.setItem(prefsKey, JSON.stringify(merged));
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .catch(() => {});
   }, [prefsKey]);
 
   const updatePreferences = useCallback(
@@ -307,6 +336,11 @@ function MainApp({ session }: { session: any }) {
       } catch {
         // ignore storage quota errors
       }
+      fetch("/api/preferences", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preferences: clean }),
+      }).catch(() => {});
     },
     [prefsKey]
   );
@@ -324,6 +358,11 @@ function MainApp({ session }: { session: any }) {
         } catch {
           // ignore
         }
+        fetch("/api/preferences", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ preferences: next }),
+        }).catch(() => {});
         return next;
       });
     },
@@ -338,6 +377,7 @@ function MainApp({ session }: { session: any }) {
       title: string;
       note?: string;
       prompt?: string;
+      blueprint?: unknown;
     }) => {
       fetch("/api/feedback", {
         method: "POST",
@@ -1207,6 +1247,8 @@ function MainApp({ session }: { session: any }) {
                   mode: getItemMode(state.automation),
                   title: state.automation.title,
                   note,
+                  prompt: state.automation.description,
+                  blueprint: state.automation.blueprint,
                 })
               }
               onEdit={() =>
@@ -1344,6 +1386,12 @@ function PreferencesModal({
             </div>
           </div>
         )}
+
+        <div style={{ fontSize: "0.8rem" }}>
+          <a href="/admin/feedback" className="link-btn">
+            Review feedback &amp; learned examples →
+          </a>
+        </div>
 
         <div className="submit-row" style={{ marginTop: "0.25rem", justifyContent: "space-between" }}>
           <button type="button" className="btn btn-danger btn-sm" onClick={onReset}>

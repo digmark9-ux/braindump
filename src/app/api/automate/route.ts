@@ -18,6 +18,7 @@ import { prisma } from "@/lib/db";
 import { generate, generateJSON } from "@/lib/gemini";
 import { createAutomationToken } from "@/lib/automation-token";
 import { buildPreferenceInstruction, sanitizePreferences } from "@/lib/preferences";
+import { formatFewShotBlock, getFewShotExamples } from "@/lib/learning";
 import {
   BlueprintResponse,
   BLUEPRINT_SYSTEM_PROMPT,
@@ -81,8 +82,18 @@ export async function POST(req: NextRequest) {
     const effectiveInput =
       trimmedInput || `${previousBlueprint?.title ?? "Workflow"} — ${trimmedRefinement}`;
 
+    // Retrieve top matching sanitized winning examples from past testers
+    const fewShotExamples = await getFewShotExamples(effectiveInput, 2);
+    const fewShotBlock = formatFewShotBlock(fewShotExamples);
+
+    const systemInstruction = [
+      BLUEPRINT_SYSTEM_PROMPT,
+      ...(fewShotBlock ? [fewShotBlock] : []),
+      `## User Context\n${prefBlock}`,
+    ].join("\n\n");
+
     const blueprintResponse = await generateJSON<BlueprintResponse>(fullPrompt, {
-      systemInstruction: `${BLUEPRINT_SYSTEM_PROMPT}\n\n## User Context\n${prefBlock}`,
+      systemInstruction,
     });
 
     // 3. If it's a clarification question, return it

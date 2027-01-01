@@ -1,12 +1,13 @@
-// BrainDump V0 — Prisma Schema
-// SQLite for V0, migrate to Postgres when you need to.
+// BrainDump — Prisma Schema (PostgreSQL)
+// Works with Neon, Supabase, Vercel Postgres, or any PostgreSQL database.
+// Note: App routes gracefully fall back when DATABASE_URL is not yet configured.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -18,12 +19,12 @@ model Account {
   type              String
   provider          String
   providerAccountId String
-  refresh_token     String?
-  access_token      String?
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
   expires_at        Int?
   token_type        String?
   scope             String?
-  id_token          String?
+  id_token          String? @db.Text
   session_state     String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -61,34 +62,93 @@ model User {
   accounts    Account[]
   sessions    Session[]
   automations Automation[]
+  preference  UserPreference?
+  feedback    Feedback[]
 }
 
-/// An automation the user created from a plain-English description.
+/// Persistent per-user memory & preferences.
+model UserPreference {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  replyTone         String   @default("concise") // concise | friendly | formal | casual
+  signOff           String   @default("")
+  newsletterDefault String   @default("ask")     // ask | summarize | archive
+  customNotes       String   @default("") @db.Text
+  timezone          String   @default("UTC")
+  learnedNotes      String   @default("[]") @db.Text // JSON string[]
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// A task or automation created from plain English.
 model Automation {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   userId     String
-  input      String   // The user's original plain-English input
-  blueprint  String   // JSON blueprint (trigger + actions + metadata)
-  code       String   // The generated executable script
-  status     String   @default("draft") // draft | approved | active | paused | error
-  lastError  String?
+  input      String    @db.Text // Original plain-English input
+  blueprint  String    @db.Text // JSON blueprint (mode + trigger + actions)
+  code       String    @db.Text // Generated executable JS script
+  status     String    @default("draft") // draft | approved | active | paused | error
+  lastError  String?   @db.Text
   lastRunAt  DateTime?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
   user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   runs Run[]
+
+  @@index([userId, updatedAt])
 }
 
-/// One execution of an automation (dry-run or real).
+/// One execution of a task or automation (dry-run or real).
 model Run {
-  id           String     @id @default(cuid())
+  id           String   @id @default(cuid())
   automationId String
-  status       String     // dry_run | success | error
-  output       String?    // What happened (JSON or text)
-  error        String?    // Error message if failed
-  durationMs   Int?       // How long it took
-  createdAt    DateTime   @default(now())
+  status       String   // dry_run | success | error
+  output       String?  @db.Text // JSON output + trace
+  error        String?  @db.Text
+  durationMs   Int?
+  createdAt    DateTime @default(now())
 
   automation Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@index([automationId, createdAt])
+}
+
+// ─── Tester Feedback & Learning Loop ─────────────────────────
+
+/// Sanitized explicit ratings (👍/👎) and implicit signals (fix_with_ai, refine).
+/// Never stores raw email bodies, OAuth tokens, or private spreadsheet data.
+model Feedback {
+  id        String   @id @default(cuid())
+  userId    String?
+  kind      String   // workflow_result | triage_action | fix_with_ai | refine
+  rating    String?  // up | down
+  mode      String?  // task | automation
+  title     String   @default("")
+  prompt    String   @default("") @db.Text // Sanitized prompt text
+  note      String   @default("") @db.Text
+  blueprint String?  @db.Text // Optional sanitized JSON blueprint for promotion
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([rating, createdAt])
+  @@index([kind, createdAt])
+}
+
+/// Verified winning (prompt -> blueprint) pairs injected as dynamic few-shot examples.
+model PromptExample {
+  id          String   @id @default(cuid())
+  createdBy   String?  // User ID who created/promoted it (nullable for curated seeds)
+  prompt      String   @db.Text // Sanitized prompt pattern
+  mode        String   @default("task") // task | automation
+  blueprint   String   @db.Text // Sanitized JSON blueprint
+  tags        String   @default("") // Comma-separated keywords
+  approved    Boolean  @default(false)
+  usedCount   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([approved, usedCount])
 }

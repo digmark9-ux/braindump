@@ -65,18 +65,32 @@ export async function POST(req: NextRequest) {
 
     const token = createAutomationToken(session.userId, fixedCode);
 
-    if (
-      automationId &&
-      !String(automationId).startsWith("temp-") &&
-      process.env.DATABASE_URL
-    ) {
+    if (process.env.DATABASE_URL) {
       try {
-        await prisma.automation.updateMany({
-          where: { id: automationId, userId: session.userId },
-          data: { code: fixedCode, status: "draft", lastError: null },
+        if (automationId && !String(automationId).startsWith("temp-")) {
+          await prisma.automation.updateMany({
+            where: { id: automationId, userId: session.userId },
+            data: { code: fixedCode, status: "draft", lastError: null },
+          });
+        }
+        await prisma.feedback.create({
+          data: {
+            userId: session.userId,
+            kind: "fix_with_ai",
+            rating: "down",
+            mode:
+              blueprint?.mode === "automation"
+                ? "automation"
+                : blueprint?.mode === "task"
+                ? "task"
+                : null,
+            title: typeof blueprint?.title === "string" ? blueprint.title.slice(0, 120) : "",
+            note: String(errorMessage).slice(0, 300),
+            blueprint: blueprint ? JSON.stringify(blueprint) : null,
+          },
         });
       } catch (dbError) {
-        console.warn("[fix] Failed to persist repaired code:", dbError);
+        console.warn("[fix] Failed to persist repaired code/signal:", dbError);
       }
     }
 
