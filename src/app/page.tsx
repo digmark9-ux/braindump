@@ -17,6 +17,7 @@ import {
 import type { TraceStep } from "@/lib/connectors/trace";
 import ResultView from "@/components/ResultView";
 import InteractiveInbox from "@/components/InteractiveInbox";
+import SpotlightTour, { type TourStep } from "@/components/SpotlightTour";
 import {
   DEFAULT_USER_PREFERENCES,
   sanitizePreferences,
@@ -277,6 +278,7 @@ function App() {
 function MainApp({ session }: { session: any }) {
   const storageKey = `${STORAGE_KEY_PREFIX}${session.userId || session.user?.email || "default"}`;
   const prefsKey = `braindump_prefs_v1_${session.userId || session.user?.email || "default"}`;
+  const tourKey = `braindump_tour_v1_seen_${session.userId || session.user?.email || "default"}`;
 
   const [tab, setTab] = useState<ActiveTab>("build");
   const [state, setState] = useState<AppState>({ phase: "input" });
@@ -296,7 +298,125 @@ function MainApp({ session }: { session: any }) {
   const [isListening, setIsListening] = useState(false);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
   const [showPrefs, setShowPrefs] = useState(false);
+  const [showTour, setShowTour] = useState(false);
+  const tourReturnTabRef = useRef<ActiveTab | null>(null);
+  const tourAutoCheckedRef = useRef(false);
   const recognitionRef = useRef<any>(null);
+
+  // Auto-play the spotlight tour once on a user's first visit
+  useEffect(() => {
+    if (tourAutoCheckedRef.current) return;
+    if (tab !== "build" || state.phase !== "input" || errorMessage) return;
+    tourAutoCheckedRef.current = true;
+    try {
+      if (localStorage.getItem(tourKey) === "1") return;
+    } catch {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowTour(true);
+    }, 380);
+    return () => window.clearTimeout(timer);
+  }, [tourKey, tab, state.phase, errorMessage]);
+
+  const markTourSeen = useCallback(() => {
+    try {
+      localStorage.setItem(tourKey, "1");
+    } catch {
+      // ignore storage errors
+    }
+  }, [tourKey]);
+
+  const handleStartTour = useCallback(() => {
+    setShowPrefs(false);
+    setErrorMessage(null);
+    if (tab !== "build") {
+      tourReturnTabRef.current = tab;
+      setTab("build");
+    } else {
+      tourReturnTabRef.current = null;
+    }
+    if (state.phase !== "input") {
+      setState({ phase: "input" });
+    }
+    window.setTimeout(() => setShowTour(true), 120);
+  }, [tab, state.phase]);
+
+  const handleCloseTour = useCallback(() => {
+    setShowTour(false);
+    markTourSeen();
+    if (tourReturnTabRef.current) {
+      setTab(tourReturnTabRef.current);
+      tourReturnTabRef.current = null;
+    }
+  }, [markTourSeen]);
+
+  const handleLoadDemoPrompt = useCallback(() => {
+    setShowTour(false);
+    markTourSeen();
+    tourReturnTabRef.current = null;
+    const demo = PROMPT_TEMPLATES.find((t) => t.id === "seed-demo-inbox");
+    setTab("build");
+    setState({ phase: "input" });
+    if (demo) {
+      setPreferredMode("task");
+      setInput(demo.prompt);
+    }
+    window.setTimeout(() => {
+      const el = document.querySelector('[data-tour="composer"]') as HTMLElement | null;
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 100);
+  }, [markTourSeen]);
+
+  const tourSteps = useMemo<TourStep[]>(
+    () => [
+      {
+        selector: '[data-tour="mode-switch"]',
+        icon: "⚡",
+        title: "Tasks vs Automations",
+        body: "Use Auto to let BrainDump decide, pick Task for a one-time action right now, or Automation for recurring scheduled workflows.",
+        padding: 6,
+      },
+      {
+        selector: '[data-tour="composer"]',
+        icon: "✨",
+        title: "Describe it — or speak it",
+        body: "Type in plain English (or click Speak). Every request previews its steps first and can dry-run safely before touching your Gmail, Calendar, or Sheets.",
+        padding: 8,
+      },
+      {
+        selector: '[data-tour="prompt-library"]',
+        icon: "📚",
+        title: "Start with ready-made prompts",
+        body: 'Browse curated tasks and automations below — including "Seed Diverse Demo Inbox" to send yourself 8 realistic test emails first.',
+        padding: 8,
+      },
+      {
+        selector: '[data-tour="nav-inbox"]',
+        icon: "📬",
+        title: "Interactive Inbox triage",
+        body: "Skip reading every email. BrainDump summarizes key points, asks a short question, and gives you one-click actions (archive, threaded draft, calendar, or Sheet) with Undo.",
+        padding: 6,
+      },
+      {
+        selector: '[data-tour="nav-library"]',
+        icon: "🗂️",
+        title: "Your saved Library",
+        body: "Re-run saved tasks, view upcoming cron schedules, or Pause and Resume recurring automations anytime.",
+        padding: 6,
+      },
+      {
+        selector: '[data-tour="prefs-btn"]',
+        icon: "⚙",
+        title: "Memory, preferences & replay",
+        body: "Set your timezone, tone, and custom instructions here — BrainDump learns your habits over time. Click the ? icon next to it anytime to replay this tour.",
+        padding: 8,
+        ctaLabel: "Load demo inbox prompt",
+        onCta: handleLoadDemoPrompt,
+      },
+    ],
+    [handleLoadDemoPrompt]
+  );
 
   // Hydrate per-user preferences + real browser timezone
   useEffect(() => {
@@ -905,12 +1025,14 @@ function MainApp({ session }: { session: any }) {
           </button>
           <button
             className={`nav-tab ${tab === "inbox" ? "active" : ""}`}
+            data-tour="nav-inbox"
             onClick={() => setTab("inbox")}
           >
             Inbox
           </button>
           <button
             className={`nav-tab ${tab === "automations" ? "active" : ""}`}
+            data-tour="nav-library"
             onClick={() => setTab("automations")}
           >
             Library
@@ -924,6 +1046,16 @@ function MainApp({ session }: { session: any }) {
           <button
             type="button"
             className="icon-btn"
+            onClick={handleStartTour}
+            title="Replay tutorial"
+            aria-label="Replay tutorial"
+          >
+            ?
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            data-tour="prefs-btn"
             onClick={() => setShowPrefs(true)}
             title={`Memory & preferences (${preferences.timezone})`}
             aria-label="Memory and preferences"
@@ -1067,9 +1199,9 @@ function MainApp({ session }: { session: any }) {
               </div>
 
               {/* Glowing Composer */}
-              <div className="composer-card">
+              <div className="composer-card" data-tour="composer">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", marginBottom: "0.45rem", flexWrap: "wrap" }}>
-                  <div className="mode-switch" role="group" aria-label="Execution mode">
+                  <div className="mode-switch" data-tour="mode-switch" role="group" aria-label="Execution mode">
                     <button
                       type="button"
                       className={`mode-pill ${preferredMode === "all" ? "active" : ""}`}
@@ -1191,7 +1323,7 @@ function MainApp({ session }: { session: any }) {
 
               {/* Categorized Prompt Library */}
               <div className="section-block">
-                <div className="section-head">
+                <div className="section-head" data-tour="prompt-library">
                   <h2>Prompt Library ({filteredTemplates.length})</h2>
                   <div className="mode-switch" role="group" aria-label="Filter prompt type">
                     <button
@@ -1387,9 +1519,12 @@ function MainApp({ session }: { session: any }) {
                 : "UTC";
             updatePreferences({ ...DEFAULT_USER_PREFERENCES, timezone: tz });
           }}
+          onReplayTour={handleStartTour}
           onClose={() => setShowPrefs(false)}
         />
       )}
+
+      <SpotlightTour open={showTour} steps={tourSteps} onClose={handleCloseTour} />
     </div>
   );
 }
@@ -1400,11 +1535,13 @@ function PreferencesModal({
   preferences,
   onSave,
   onReset,
+  onReplayTour,
   onClose,
 }: {
   preferences: UserPreferences;
   onSave: (next: UserPreferences) => void;
   onReset: () => void;
+  onReplayTour: () => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<UserPreferences>(preferences);
@@ -1500,10 +1637,22 @@ function PreferencesModal({
           </div>
         )}
 
-        <div style={{ fontSize: "0.8rem" }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "0.75rem",
+            flexWrap: "wrap",
+            fontSize: "0.8rem",
+          }}
+        >
           <a href="/admin/feedback" className="link-btn">
             Review feedback &amp; learned examples →
           </a>
+          <button type="button" className="link-btn" onClick={onReplayTour}>
+            ? Replay tutorial
+          </button>
         </div>
 
         <div className="submit-row" style={{ marginTop: "0.25rem", justifyContent: "space-between" }}>
