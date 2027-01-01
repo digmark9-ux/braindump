@@ -1718,10 +1718,23 @@ function PreferencesModal({
 }) {
   const [draft, setDraft] = useState<UserPreferences>(preferences);
 
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
   return (
     <div className="prefs-backdrop" onClick={onClose}>
       <div className="prefs-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="card-header" style={{ marginBottom: 0 }}>
+        <div className="card-header prefs-modal-head">
           <span className="card-title">Memory &amp; Preferences</span>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             ✕
