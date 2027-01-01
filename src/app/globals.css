@@ -1146,6 +1146,160 @@ body {
   margin-bottom: 0.85rem;
 }
 
+/* ─── Interactive Inbox Triage ─────────────────────────────── */
+
+.triage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.triage-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 1rem 1.15rem;
+  transition: border-color 0.2s, opacity 0.2s;
+  backdrop-filter: blur(10px);
+}
+
+.triage-card.priority-high {
+  border-left: 3px solid var(--error);
+}
+
+.triage-card.triage-done {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(16, 22, 18, 0.85);
+}
+
+.triage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.triage-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.triage-sender {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.triage-subject {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  margin-top: 0.4rem;
+}
+
+.triage-bullets {
+  margin: 0.6rem 0 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.28rem;
+  font-size: 0.85rem;
+  color: #e5e7eb;
+}
+
+.triage-question {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 10px;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  font-size: 0.85rem;
+  color: #dbeafe;
+  line-height: 1.4;
+}
+
+.triage-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.triage-outcome {
+  margin-top: 0.7rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  font-size: 0.83rem;
+  color: #bbf7d0;
+}
+
+.triage-outcome-detail {
+  margin-top: 0.35rem;
+  color: #e5e7eb;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+
+.triage-link {
+  display: inline-block;
+  margin-top: 0.4rem;
+  color: #86efac;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.cat-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.12rem 0.48rem;
+  border-radius: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.cat-newsletter { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
+.cat-invoice { background: rgba(245, 158, 11, 0.2); color: #fde68a; }
+.cat-receipt { background: rgba(245, 158, 11, 0.16); color: #fcd34d; }
+.cat-meeting { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+.cat-urgent { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+.cat-client { background: rgba(20, 184, 166, 0.2); color: #5eead4; }
+.cat-outreach { background: rgba(236, 72, 153, 0.18); color: #f9a8d4; }
+.cat-update { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+.cat-other { background: rgba(255, 255, 255, 0.1); color: var(--text-muted); }
+
+.inbox-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1.1rem;
+  margin-bottom: 1.75rem;
+  border-radius: 14px;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), rgba(139, 92, 246, 0.1));
+  flex-wrap: wrap;
+}
+
+.inbox-callout strong {
+  font-size: 0.92rem;
+}
+
+.inbox-callout p {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-top: 0.1rem;
+}
+
 /* ─── Responsive ───────────────────────────────────────────── */
 
 @media (max-width: 680px) {

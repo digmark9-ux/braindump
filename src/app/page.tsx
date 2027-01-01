@@ -16,6 +16,7 @@ import {
 } from "@/lib/templates";
 import type { TraceStep } from "@/lib/connectors/trace";
 import ResultView from "@/components/ResultView";
+import InteractiveInbox from "@/components/InteractiveInbox";
 
 export default function Home() {
   return (
@@ -86,7 +87,7 @@ type AppState =
       runResult: RunResultPayload;
     };
 
-type ActiveTab = "build" | "automations";
+type ActiveTab = "build" | "inbox" | "automations";
 
 const STORAGE_KEY_PREFIX = "braindump_automations_v1_";
 
@@ -667,6 +668,12 @@ function MainApp({ session }: { session: any }) {
             Build
           </button>
           <button
+            className={`nav-tab ${tab === "inbox" ? "active" : ""}`}
+            onClick={() => setTab("inbox")}
+          >
+            Inbox
+          </button>
+          <button
             className={`nav-tab ${tab === "automations" ? "active" : ""}`}
             onClick={() => setTab("automations")}
           >
@@ -732,8 +739,10 @@ function MainApp({ session }: { session: any }) {
         </div>
       )}
 
-      {/* Tab: Library (Tasks & Automations) */}
-      {tab === "automations" ? (
+      {/* Tab: Interactive Inbox */}
+      {tab === "inbox" ? (
+        <InteractiveInbox />
+      ) : tab === "automations" ? (
         <div className="section-block">
           <div className="section-head">
             <h2>Saved Tasks &amp; Automations ({filteredSaved.length})</h2>
@@ -884,6 +893,23 @@ function MainApp({ session }: { session: any }) {
                       : "✨ Build"}
                   </button>
                 </div>
+              </div>
+
+              {/* Interactive Inbox Callout */}
+              <div className="inbox-callout">
+                <div>
+                  <strong>📬 Interactive Inbox</strong>
+                  <p>
+                    Skip reading every email — get the best points, a short AI question,
+                    and one-click actions (archive, threaded draft, calendar, or Sheet).
+                  </p>
+                </div>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setTab("inbox")}
+                >
+                  Open Inbox →
+                </button>
               </div>
 
               {/* Recent saved strip */}
