@@ -51,7 +51,14 @@ export type Trigger =
   | { type: "webhook"; event: string };
 
 export interface Action {
-  connector: "gmail" | "google_sheets" | "google_calendar" | "ai";
+  connector:
+    | "gmail"
+    | "google_sheets"
+    | "google_calendar"
+    | "outlook_mail"
+    | "outlook_calendar"
+    | "excel"
+    | "ai";
   operation: string;
   params: Record<string, string>;
 }
@@ -81,7 +88,30 @@ export const CONNECTOR_ACTIONS = {
       "forward_email",
     ],
     description:
-      "Send, forward, draft (threaded replies supported), read full body, search, list, archive, move to Trash (recoverable 30-day delete), mark read/unread, star/unstar, or create & apply labels",
+      "Gmail — send, forward, draft (threaded replies supported), read full body, search, list, archive, move to Trash (recoverable 30-day delete), mark read/unread, star/unstar, or create & apply labels",
+  },
+  outlook_mail: {
+    operations: [
+      "send_email",
+      "create_draft",
+      "get_email",
+      "search_emails",
+      "list_recent",
+      "archive_email",
+      "unarchive_email",
+      "trash_email",
+      "untrash_email",
+      "mark_read",
+      "mark_unread",
+      "star_email",
+      "unstar_email",
+      "label_email",
+      "list_labels",
+      "ensure_label",
+      "forward_email",
+    ],
+    description:
+      "Microsoft Outlook Mail — send, forward, draft (threaded replies supported), read full body, search, list, archive, move to Deleted Items, mark read/unread, flag/unflag, or create & apply categories",
   },
   google_sheets: {
     operations: [
@@ -92,7 +122,18 @@ export const CONNECTOR_ACTIONS = {
       "create_sheet",
       "list_tabs",
     ],
-    description: "Read rows, append data, read/update cells, create sheets, or list sheet tabs",
+    description: "Google Sheets — read rows, append data, read/update cells, create sheets, or list sheet tabs",
+  },
+  excel: {
+    operations: [
+      "read_rows",
+      "append_row",
+      "read_cell",
+      "update_cell",
+      "create_sheet",
+      "list_tabs",
+    ],
+    description: "Microsoft Excel (OneDrive) — read rows, append data, read/update cells, create .xlsx workbooks, or list worksheet tabs",
   },
   google_calendar: {
     operations: [
@@ -102,7 +143,17 @@ export const CONNECTOR_ACTIONS = {
       "delete_event",
       "update_event",
     ],
-    description: "Create, list, find free time slots, delete, or update calendar events",
+    description: "Google Calendar — create, list, find free time slots, delete, or update calendar events",
+  },
+  outlook_calendar: {
+    operations: [
+      "create_event",
+      "list_events",
+      "find_free_slots",
+      "delete_event",
+      "update_event",
+    ],
+    description: "Microsoft Outlook Calendar — create, list, find free time slots, delete, or update calendar events",
   },
   ai: {
     operations: [

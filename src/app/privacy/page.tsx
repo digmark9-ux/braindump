@@ -28,22 +28,21 @@ export default function PrivacyPolicyPage() {
 
         <p>
           BrainDump (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;the Service&rdquo;) is a
-          plain-English productivity and workflow assistant for Google Workspace. This Privacy
-          Policy explains what information we collect, how we use and protect Google user data,
-          and how you can control or delete your data.
+          plain-English productivity and workflow assistant for Google Workspace and Microsoft 365
+          / Outlook. This Privacy Policy explains what information we collect, how we use and
+          protect Google and Microsoft user data, and how you can control or delete your data.
         </p>
 
         <h2>1. Information We Collect</h2>
         <p>
-          When you sign in with Google, BrainDump requests only the permissions required to run
-          the tasks and automations you explicitly ask for:
+          When you sign in or connect Google or Microsoft, BrainDump requests only the permissions
+          required to run the tasks and automations you explicitly ask for:
         </p>
         <ul>
           <li>
             <strong>Account identity (<code>openid</code>, <code>email</code>, <code>profile</code>):</strong>{" "}
-            Your name, email address, Google account ID, and profile image to authenticate you,
-            display your account, and auto-fill your own email when you ask BrainDump to
-            &ldquo;email me&rdquo;.
+            Your name, email address, account ID, and profile image to authenticate you, display
+            your account, and auto-fill your own email when you ask BrainDump to &ldquo;email me&rdquo;.
           </li>
           <li>
             <strong>Gmail (<code>https://www.googleapis.com/auth/gmail.modify</code>):</strong>{" "}
@@ -61,6 +60,13 @@ export default function PrivacyPolicyPage() {
             <strong>Google Sheets (<code>https://www.googleapis.com/auth/spreadsheets</code>):</strong>{" "}
             Used to create spreadsheets, list tabs, read rows/cells, and append or update values
             as part of workflows you explicitly run.
+          </li>
+          <li>
+            <strong>Microsoft 365 / Outlook (<code>User.Read</code>, <code>Mail.ReadWrite</code>, <code>Mail.Send</code>, <code>Calendars.ReadWrite</code>, <code>Files.ReadWrite</code>, <code>offline_access</code>):</strong>{" "}
+            When you connect a Microsoft account, these Microsoft Graph permissions are used solely
+            to perform the same user-requested actions across Outlook Mail, Outlook Calendar, and
+            Excel workbooks on OneDrive. Encrypted refresh tokens keep your linked account connected
+            and power scheduled automations you enable.
           </li>
           <li>
             <strong>Preferences &amp; Workflow Data:</strong> Your chosen mode (Personal or Work),

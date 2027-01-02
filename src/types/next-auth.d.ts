@@ -1,8 +1,11 @@
 import "next-auth";
 
+export type AuthProviderName = "google" | "microsoft";
+
 declare module "next-auth" {
   interface Session {
     accessToken?: string;
+    primaryProvider?: AuthProviderName;
     userId?: string;
     error?: string;
     user: {
@@ -18,6 +21,7 @@ declare module "next-auth/jwt" {
     accessToken?: string;
     refreshToken?: string;
     accessTokenExpires?: number;
+    primaryProvider?: AuthProviderName;
     error?: string;
   }
 }

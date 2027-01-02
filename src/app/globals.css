@@ -720,9 +720,131 @@ body {
 .connector-gmail,
 .connector-ai,
 .connector-google_sheets,
-.connector-google_calendar {
+.connector-google_calendar,
+.connector-outlook_mail,
+.connector-outlook_calendar,
+.connector-excel,
+.connector-microsoft_teams {
   background: rgba(255, 255, 255, 0.04);
   color: #a1a1aa;
+}
+
+.signin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  margin-bottom: 0.5rem;
+}
+
+.btn-microsoft {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 0.78rem 1.45rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0d0d10;
+  color: #f4f4f5;
+  font-size: 0.94rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-microsoft:hover:not(:disabled) {
+  background: #17171c;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.btn-microsoft:disabled,
+.btn-google:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.provider-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.1rem 0.4rem;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #a1a1aa;
+}
+
+.conn-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.conn-chip {
+  font-size: 0.62rem;
+  font-weight: 700;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e4e4e7;
+}
+
+.conn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.conn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.conn-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.conn-row-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #f4f4f5;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.conn-row-sub {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conn-notice {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 0.35rem;
+  text-align: center;
 }
 
 /* ─── Execution Trace & Rich Output ────────────────────────── */

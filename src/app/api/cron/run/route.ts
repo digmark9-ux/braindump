@@ -11,9 +11,9 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { decryptSecret, refreshGoogleAccessToken } from "@/lib/crypto";
 import { computeNextRunAt } from "@/lib/schedule";
-import { buildContext, TraceCollector } from "@/lib/connectors";
+import { buildMultiContext, TraceCollector } from "@/lib/connectors";
+import { resolveCronConnections } from "@/lib/connections";
 import { executeScript } from "@/lib/sandbox/execute";
 import { sanitizePreferences } from "@/lib/preferences";
 
@@ -64,7 +64,19 @@ export async function GET(req: NextRequest) {
       orderBy: { nextRunAt: "asc" },
       take: MAX_JOBS_PER_TICK,
       include: {
-        user: { include: { preference: true } },
+        user: {
+          include: {
+            preference: true,
+            accounts: {
+              select: {
+                id: true,
+                provider: true,
+                refresh_token: true,
+                token_type: true,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -74,21 +86,20 @@ export async function GET(req: NextRequest) {
         ? computeNextRunAt(automation.schedule, now, tz)
         : null;
 
-      if (!automation.user.encryptedRefreshToken) {
-        skipped += 1;
-        await prisma.automation.update({
-          where: { id: automation.id },
-          data: {
-            lastError: "Missing stored Google refresh token. User needs to sign in again.",
-            nextRunAt,
-          },
-        });
-        continue;
-      }
-
       try {
-        const refreshToken = decryptSecret(automation.user.encryptedRefreshToken);
-        const refreshed = await refreshGoogleAccessToken(refreshToken);
+        const connections = await resolveCronConnections(automation.user);
+        if (!connections.google && !connections.microsoft) {
+          skipped += 1;
+          await prisma.automation.update({
+            where: { id: automation.id },
+            data: {
+              lastError:
+                "Missing stored Google or Microsoft refresh token. User needs to sign in again.",
+              nextRunAt,
+            },
+          });
+          continue;
+        }
 
         let learnedNotes: string[] = [];
         try {
@@ -113,7 +124,7 @@ export async function GET(req: NextRequest) {
         }
 
         const trace = new TraceCollector();
-        const ctx = buildContext(refreshed.accessToken, params, false, trace, prefs);
+        const ctx = buildMultiContext(connections, params, false, trace, prefs);
 
         const start = Date.now();
         const result = await executeScript(automation.code, ctx);

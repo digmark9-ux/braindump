@@ -40,7 +40,7 @@ export interface CalendarEvent {
   status: string;
 }
 
-function computeFreeSlots(
+export function computeFreeSlots(
   events: CalendarEvent[],
   dayStart: Date,
   dayEnd: Date,

@@ -17,6 +17,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { generate, generateJSON } from "@/lib/gemini";
 import { createAutomationToken } from "@/lib/automation-token";
+import { getConnectionStatus } from "@/lib/connections";
 import { buildPreferenceInstruction, sanitizePreferences } from "@/lib/preferences";
 import {
   formatFeedbackGuidanceBlock,
@@ -88,18 +89,41 @@ export async function POST(req: NextRequest) {
     const effectiveInput =
       trimmedInput || `${previousBlueprint?.title ?? "Workflow"} — ${trimmedRefinement}`;
 
-    // Retrieve winning few-shot examples + recent tester feedback to guide generation
-    const [fewShotExamples, feedbackItems] = await Promise.all([
+    // Retrieve winning few-shot examples, recent feedback, and connected providers
+    const [fewShotExamples, feedbackItems, connStatus] = await Promise.all([
       getFewShotExamples(effectiveInput, 2),
       getRecentFeedbackGuidance(session.userId, 5),
+      getConnectionStatus(session),
     ]);
     const fewShotBlock = formatFewShotBlock(fewShotExamples);
     const feedbackBlock = formatFeedbackGuidanceBlock(feedbackItems);
+
+    const providerHintLines: string[] = ["## Connected Workspace Accounts"];
+    providerHintLines.push(
+      `- Google (gmail, google_calendar, google_sheets): ${connStatus.google.connected ? "CONNECTED" : "not connected"}`
+    );
+    providerHintLines.push(
+      `- Microsoft (outlook_mail, outlook_calendar, excel): ${connStatus.microsoft.connected ? "CONNECTED" : "not connected"}`
+    );
+    if (connStatus.microsoft.connected && !connStatus.google.connected) {
+      providerHintLines.push(
+        "Default to outlook_mail, outlook_calendar, and excel unless the user explicitly asks for Google."
+      );
+    } else if (connStatus.google.connected && connStatus.microsoft.connected) {
+      providerHintLines.push(
+        "Both Google and Microsoft are connected — use whichever provider the user names, or combine BOTH when they ask for unified email/calendar/spreadsheet workflows."
+      );
+    } else {
+      providerHintLines.push(
+        "Default to gmail, google_calendar, and google_sheets unless the user explicitly asks for Outlook/Excel."
+      );
+    }
 
     const systemInstruction = [
       BLUEPRINT_SYSTEM_PROMPT,
       ...(fewShotBlock ? [fewShotBlock] : []),
       ...(feedbackBlock ? [feedbackBlock] : []),
+      providerHintLines.join("\n"),
       `## User Context\n${prefBlock}`,
     ].join("\n\n");
 

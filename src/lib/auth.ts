@@ -1,34 +1,62 @@
 import { type NextAuthOptions } from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
-import { prisma } from "./db";
-import { encryptSecret, refreshGoogleAccessToken } from "./crypto";
+import AzureADProvider from "next-auth/providers/azure-ad";
+import type { AuthProviderName } from "@/types/next-auth";
+import {
+  GOOGLE_SCOPES,
+  MICROSOFT_SCOPES,
+  getMicrosoftTenantId,
+  isGoogleAuthConfigured,
+  isMicrosoftAuthConfigured,
+  refreshGoogleAccessToken,
+  refreshMicrosoftAccessToken,
+} from "./crypto";
+import { normalizeProviderName, saveProviderAccount } from "./connections";
 
-export const authOptions: NextAuthOptions = {
-  providers: [
+const providers: NextAuthOptions["providers"] = [];
+
+if (isGoogleAuthConfigured()) {
+  providers.push(
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID!,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
       authorization: {
         params: {
-          scope: [
-            "openid",
-            "email",
-            "profile",
-            "https://www.googleapis.com/auth/gmail.modify",
-            "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/calendar",
-          ].join(" "),
+          scope: GOOGLE_SCOPES,
           access_type: "offline",
           prompt: "consent",
         },
       },
-    }),
-  ],
+    })
+  );
+}
+
+if (isMicrosoftAuthConfigured()) {
+  providers.push(
+    AzureADProvider({
+      clientId: process.env.AZURE_AD_CLIENT_ID!,
+      clientSecret: process.env.AZURE_AD_CLIENT_SECRET!,
+      tenantId: getMicrosoftTenantId(),
+      authorization: {
+        params: {
+          scope: MICROSOFT_SCOPES,
+          prompt: "select_account",
+        },
+      },
+    })
+  );
+}
+
+export const authOptions: NextAuthOptions = {
+  providers,
 
   callbacks: {
     async session({ session, token }) {
       if (token?.accessToken) {
         session.accessToken = token.accessToken;
+      }
+      if (token?.primaryProvider) {
+        session.primaryProvider = token.primaryProvider;
       }
       if (token?.sub) {
         session.userId = token.sub;
@@ -40,36 +68,26 @@ export const authOptions: NextAuthOptions = {
     },
     async jwt({ token, account, user }) {
       if (account) {
+        const provider: AuthProviderName = normalizeProviderName(account.provider);
         token.accessToken = account.access_token;
         token.refreshToken = account.refresh_token;
+        token.primaryProvider = provider;
         token.accessTokenExpires = account.expires_at
           ? account.expires_at * 1000
           : Date.now() + 3600 * 1000;
         delete token.error;
 
-        // Save encrypted refresh token for background cron runs when Postgres is configured
-        if (account.refresh_token && token.sub && process.env.DATABASE_URL) {
-          try {
-            const encryptedRefreshToken = encryptSecret(account.refresh_token);
-            await prisma.user.upsert({
-              where: { id: token.sub },
-              update: {
-                encryptedRefreshToken,
-                email: user?.email ?? undefined,
-                name: user?.name ?? undefined,
-                image: user?.image ?? undefined,
-              },
-              create: {
-                id: token.sub,
-                email: user?.email ?? null,
-                name: user?.name ?? null,
-                image: user?.image ?? null,
-                encryptedRefreshToken,
-              },
-            });
-          } catch (dbErr) {
-            console.warn("[auth] Could not persist encrypted refresh token:", dbErr);
-          }
+        if (token.sub) {
+          await saveProviderAccount({
+            userId: token.sub,
+            provider,
+            providerAccountId: account.providerAccountId || token.sub,
+            refreshToken: account.refresh_token,
+            scope: account.scope,
+            email: user?.email,
+            name: user?.name,
+            image: user?.image,
+          });
         }
         return token;
       }
@@ -85,8 +103,16 @@ export const authOptions: NextAuthOptions = {
         return token;
       }
 
+      const provider: AuthProviderName = normalizeProviderName(
+        token.primaryProvider
+      );
+
       try {
-        const refreshed = await refreshGoogleAccessToken(token.refreshToken);
+        const refreshed =
+          provider === "microsoft"
+            ? await refreshMicrosoftAccessToken(token.refreshToken)
+            : await refreshGoogleAccessToken(token.refreshToken);
+
         return {
           ...token,
           accessToken: refreshed.accessToken,
@@ -95,7 +121,7 @@ export const authOptions: NextAuthOptions = {
           error: undefined,
         };
       } catch (err) {
-        console.error("[auth] Failed to refresh Google access token:", err);
+        console.error(`[auth] Failed to refresh ${provider} access token:`, err);
         return { ...token, error: "RefreshAccessTokenError" };
       }
     },

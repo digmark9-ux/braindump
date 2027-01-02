@@ -384,6 +384,10 @@ function formatConnectorLabel(connector: string): string {
     gmail: "Gmail",
     google_sheets: "Sheets",
     google_calendar: "Calendar",
+    outlook_mail: "Outlook Mail",
+    outlook_calendar: "Outlook Cal",
+    excel: "Excel",
+    microsoft_teams: "Teams",
     ai: "AI",
   };
   return labels[connector] ?? connector;
@@ -426,8 +430,48 @@ function formatNextRun(iso: string | null | undefined): string | null {
 
 // ─── Landing / Auth Gate ──────────────────────────────────────
 
+interface ClientConnectionStatus {
+  google: {
+    connected: boolean;
+    available: boolean;
+    email?: string;
+    isPrimary: boolean;
+    error?: string;
+  };
+  microsoft: {
+    connected: boolean;
+    available: boolean;
+    email?: string;
+    isPrimary: boolean;
+    error?: string;
+  };
+  teams: {
+    connected: false;
+    available: false;
+    comingSoon: true;
+  };
+}
+
 function App() {
   const { data: session, status } = useSession();
+  const [authAvailability, setAuthAvailability] = useState<{
+    google: boolean;
+    microsoft: boolean;
+  }>({ google: true, microsoft: true });
+
+  useEffect(() => {
+    if (session) return;
+    fetch("/api/connections")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: ClientConnectionStatus | null) => {
+        if (!data) return;
+        setAuthAvailability({
+          google: Boolean(data.google?.available),
+          microsoft: Boolean(data.microsoft?.available),
+        });
+      })
+      .catch(() => {});
+  }, [session]);
 
   if (status === "loading") {
     return (
@@ -446,38 +490,69 @@ function App() {
         <div className="signin-page">
           <div className="hero-badge">
             <span className="hero-dot" />
-            <span>Powered by Gemini + Google Workspace</span>
+            <span>Powered by Gemini + Google &amp; Microsoft</span>
           </div>
           <h1>Do a task once, or automate it forever.</h1>
           <p className="signin-sub">
-            Ask BrainDump to run a one-time task right now, or build a recurring
-            automation. Preview every step safely before anything runs live.
+            Connect Google, Microsoft, or both. Run a one-time task right now or
+            build a recurring automation — preview every step safely first.
           </p>
-          <button className="btn-google" onClick={() => signIn("google")}>
-            <svg width="20" height="20" viewBox="0 0 24 24">
-              <path
-                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                fill="#4285F4"
-              />
-              <path
-                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                fill="#34A853"
-              />
-              <path
-                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                fill="#FBBC05"
-              />
-              <path
-                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                fill="#EA4335"
-              />
-            </svg>
-            Continue with Google
-          </button>
+          <div className="signin-actions">
+            <button
+              className="btn-google"
+              disabled={!authAvailability.google}
+              onClick={() => signIn("google")}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24">
+                <path
+                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  fill="#4285F4"
+                />
+                <path
+                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  fill="#34A853"
+                />
+                <path
+                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                  fill="#FBBC05"
+                />
+                <path
+                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                  fill="#EA4335"
+                />
+              </svg>
+              Continue with Google
+            </button>
+            <button
+              className="btn-microsoft"
+              disabled={!authAvailability.microsoft}
+              onClick={() => signIn("azure-ad")}
+              title={
+                authAvailability.microsoft
+                  ? "Sign in with Outlook or Microsoft 365"
+                  : "Microsoft sign-in is not configured yet"
+              }
+            >
+              <svg width="18" height="18" viewBox="0 0 21 21" aria-hidden="true">
+                <rect x="1" y="1" width="9" height="9" fill="#f25022" />
+                <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+                <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
+                <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+              </svg>
+              Continue with Microsoft
+            </button>
+          </div>
+          {!authAvailability.microsoft && (
+            <p className="conn-notice">
+              Microsoft sign-in will activate once Azure AD credentials are added in deployment env vars.
+            </p>
+          )}
           <div className="service-pills">
             <span className="flow-connector connector-gmail">Gmail</span>
+            <span className="flow-connector connector-outlook_mail">Outlook</span>
             <span className="flow-connector connector-google_calendar">Calendar</span>
             <span className="flow-connector connector-google_sheets">Sheets</span>
+            <span className="flow-connector connector-excel">Excel</span>
             <span className="flow-connector connector-ai">Gemini AI</span>
           </div>
 
@@ -545,6 +620,11 @@ function MainApp({ session }: { session: any }) {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
   const [showTour, setShowTour] = useState(false);
+  const [connections, setConnections] = useState<ClientConnectionStatus | null>(null);
+  const [connBanner, setConnBanner] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
   const tourReturnTabRef = useRef<ActiveTab | null>(null);
   const tourAutoCheckedRef = useRef(false);
   const recognitionRef = useRef<any>(null);
@@ -552,6 +632,72 @@ function MainApp({ session }: { session: any }) {
   const onboardKey = `braindump_onboard_v1_${session.userId || session.user?.email || "default"}`;
   const memoryKey = `braindump_memory_v1_${session.userId || session.user?.email || "default"}`;
   const memoryRef = useRef<MemoryCounters>(EMPTY_MEMORY);
+
+  const refreshConnections = useCallback(async () => {
+    try {
+      const res = await fetch("/api/connections");
+      if (!res.ok) return;
+      const data = (await res.json()) as ClientConnectionStatus;
+      setConnections(data);
+    } catch {
+      // ignore transient network errors
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshConnections();
+    if (typeof window === "undefined") return;
+    const qs = new URLSearchParams(window.location.search);
+    const connected = qs.get("connected");
+    const connectError = qs.get("connect_error");
+    const reason = qs.get("reason");
+    if (connected === "microsoft" || connected === "google") {
+      setConnBanner({
+        kind: "success",
+        text: `${connected === "microsoft" ? "Microsoft" : "Google"} account connected.`,
+      });
+      qs.delete("connected");
+      const cleanUrl = `${window.location.pathname}${qs.toString() ? `?${qs.toString()}` : ""}`;
+      window.history.replaceState({}, "", cleanUrl);
+      window.setTimeout(() => setConnBanner(null), 5000);
+    } else if (connectError) {
+      setConnBanner({
+        kind: "error",
+        text: `Could not connect ${connectError}${reason ? `: ${reason}` : "."}`,
+      });
+      qs.delete("connect_error");
+      qs.delete("reason");
+      const cleanUrl = `${window.location.pathname}${qs.toString() ? `?${qs.toString()}` : ""}`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+  }, [refreshConnections]);
+
+  const handleDisconnectProvider = useCallback(
+    async (provider: "google" | "microsoft") => {
+      try {
+        const res = await fetch("/api/connections/disconnect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setConnBanner({
+            kind: "error",
+            text: data.error || `Failed to disconnect ${provider}.`,
+          });
+          return;
+        }
+        await refreshConnections();
+      } catch {
+        setConnBanner({
+          kind: "error",
+          text: `Network error disconnecting ${provider}.`,
+        });
+      }
+    },
+    [refreshConnections]
+  );
 
   useEffect(() => {
     try {
@@ -1391,6 +1537,17 @@ function MainApp({ session }: { session: any }) {
               referrerPolicy="no-referrer"
             />
           )}
+          {connections && (
+            <span
+              className="conn-chips"
+              title="Connected accounts — manage in Preferences"
+              onClick={() => setShowPrefs(true)}
+              style={{ cursor: "pointer" }}
+            >
+              {connections.google.connected && <span className="conn-chip">G</span>}
+              {connections.microsoft.connected && <span className="conn-chip">M</span>}
+            </span>
+          )}
           {session.user?.email && <span>{session.user.email.split("@")[0]}</span>}
           <button className="link-btn" onClick={() => signOut()}>
             Sign out
@@ -1398,15 +1555,35 @@ function MainApp({ session }: { session: any }) {
         </div>
       </nav>
 
+      {/* Connection linking feedback banner */}
+      {connBanner && (
+        <div
+          className={`result ${connBanner.kind === "error" ? "result-error" : "result-success"}`}
+          style={{ marginBottom: "1rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}
+        >
+          <p className="result-message">{connBanner.text}</p>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => setConnBanner(null)}
+            aria-label="Dismiss"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Session expired warning */}
       {session.error === "RefreshAccessTokenError" && (
         <div className="result result-error" style={{ marginBottom: "1rem" }}>
           <p className="result-message">
-            Your Google session expired.{" "}
+            Your {session.primaryProvider === "microsoft" ? "Microsoft" : "Google"} session expired.{" "}
             <button
               className="link-btn"
               style={{ color: "inherit", fontWeight: 600 }}
-              onClick={() => signIn("google")}
+              onClick={() =>
+                signIn(session.primaryProvider === "microsoft" ? "azure-ad" : "google")
+              }
             >
               Sign in again
             </button>{" "}
@@ -1738,6 +1915,8 @@ function MainApp({ session }: { session: any }) {
       {showPrefs && (
         <PreferencesModal
           preferences={preferences}
+          connections={connections}
+          onDisconnectProvider={handleDisconnectProvider}
           onSave={(next) => {
             updatePreferences(next);
             setShowPrefs(false);
@@ -1820,6 +1999,8 @@ function MainApp({ session }: { session: any }) {
 
 function PreferencesModal({
   preferences,
+  connections,
+  onDisconnectProvider,
   onSave,
   onReset,
   onForgetHabit,
@@ -1827,6 +2008,8 @@ function PreferencesModal({
   onClose,
 }: {
   preferences: UserPreferences;
+  connections: ClientConnectionStatus | null;
+  onDisconnectProvider: (provider: "google" | "microsoft") => Promise<void>;
   onSave: (next: UserPreferences) => void;
   onReset: () => void;
   onForgetHabit: (note: string) => void;
@@ -1834,6 +2017,7 @@ function PreferencesModal({
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<UserPreferences>(preferences);
+  const [busyProvider, setBusyProvider] = useState<string | null>(null);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -1860,6 +2044,120 @@ function PreferencesModal({
         <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
           BrainDump uses these preferences to tailor every reply, summary, calendar event, and inbox question.
         </p>
+
+        {connections && (
+          <div className="prefs-field">
+            <label>Connected accounts</label>
+            <div className="conn-list">
+              <div className="conn-row">
+                <div className="conn-row-info">
+                  <span className="conn-row-title">
+                    Google
+                    {connections.google.connected && (
+                      <span className="badge badge-success">Connected</span>
+                    )}
+                  </span>
+                  <span className="conn-row-sub">
+                    {connections.google.connected
+                      ? connections.google.email || "Gmail, Calendar & Sheets"
+                      : "Gmail, Calendar & Sheets"}
+                  </span>
+                </div>
+                {connections.google.connected ? (
+                  connections.google.isPrimary ? (
+                    <span className="badge badge-muted">Primary</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={busyProvider === "google"}
+                      onClick={async () => {
+                        setBusyProvider("google");
+                        await onDisconnectProvider("google");
+                        setBusyProvider(null);
+                      }}
+                    >
+                      Disconnect
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={!connections.google.available}
+                    onClick={() => {
+                      window.location.href = "/api/connections/connect?provider=google";
+                    }}
+                  >
+                    {connections.google.available ? "Connect" : "Not set up"}
+                  </button>
+                )}
+              </div>
+
+              <div className="conn-row">
+                <div className="conn-row-info">
+                  <span className="conn-row-title">
+                    Microsoft
+                    {connections.microsoft.connected && (
+                      <span className="badge badge-success">Connected</span>
+                    )}
+                  </span>
+                  <span className="conn-row-sub">
+                    {connections.microsoft.connected
+                      ? connections.microsoft.email || "Outlook Mail, Calendar & Excel"
+                      : "Outlook Mail, Calendar & Excel (OneDrive)"}
+                  </span>
+                </div>
+                {connections.microsoft.connected ? (
+                  connections.microsoft.isPrimary ? (
+                    <span className="badge badge-muted">Primary</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={busyProvider === "microsoft"}
+                      onClick={async () => {
+                        setBusyProvider("microsoft");
+                        await onDisconnectProvider("microsoft");
+                        setBusyProvider(null);
+                      }}
+                    >
+                      Disconnect
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={!connections.microsoft.available}
+                    title={
+                      connections.microsoft.available
+                        ? "Link Outlook Mail, Calendar, and Excel"
+                        : "Add AZURE_AD_CLIENT_ID and AZURE_AD_CLIENT_SECRET to enable"
+                    }
+                    onClick={() => {
+                      window.location.href = "/api/connections/connect?provider=microsoft";
+                    }}
+                  >
+                    {connections.microsoft.available ? "Connect" : "Not set up"}
+                  </button>
+                )}
+              </div>
+
+              <div className="conn-row" style={{ opacity: 0.65 }}>
+                <div className="conn-row-info">
+                  <span className="conn-row-title">
+                    Microsoft Teams
+                    <span className="badge badge-muted">Coming soon</span>
+                  </span>
+                  <span className="conn-row-sub">
+                    Will use the same Microsoft account to link Teams messages with Gmail &amp; Outlook.
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="prefs-field">
           <label>Using BrainDump for</label>

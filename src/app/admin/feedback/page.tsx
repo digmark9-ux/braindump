@@ -184,11 +184,16 @@ function FeedbackDashboard() {
         <div className="signin-page">
           <h1>Feedback &amp; Learning Loop</h1>
           <p className="signin-sub">
-            Sign in with Google to inspect tester feedback and approve few-shot examples.
+            Sign in with Google or Microsoft to inspect tester feedback and approve few-shot examples.
           </p>
-          <button className="btn-google" onClick={() => signIn("google")}>
-            Continue with Google
-          </button>
+          <div className="signin-actions">
+            <button className="btn-google" onClick={() => signIn("google")}>
+              Continue with Google
+            </button>
+            <button className="btn-microsoft" onClick={() => signIn("azure-ad")}>
+              Continue with Microsoft
+            </button>
+          </div>
         </div>
       </div>
     );

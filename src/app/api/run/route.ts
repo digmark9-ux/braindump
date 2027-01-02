@@ -13,7 +13,8 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { verifyAutomationToken } from "@/lib/automation-token";
-import { buildContext, TraceCollector } from "@/lib/connectors";
+import { buildMultiContext, TraceCollector } from "@/lib/connectors";
+import { resolveConnections } from "@/lib/connections";
 import { executeScript } from "@/lib/sandbox/execute";
 import { computeNextRunAt } from "@/lib/schedule";
 import { sanitizePreferences } from "@/lib/preferences";
@@ -24,7 +25,7 @@ export const maxDuration = 60;
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session?.userId || !session.accessToken) {
+    if (!session?.userId) {
       return NextResponse.json(
         { error: "Not authenticated. Please sign in again." },
         { status: 401 }
@@ -43,6 +44,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Missing automation ID" },
         { status: 400 }
+      );
+    }
+
+    const connections = await resolveConnections(session);
+    if (!dryRun && !connections.google && !connections.microsoft) {
+      return NextResponse.json(
+        { error: "No Google or Microsoft account connected. Please sign in again." },
+        { status: 401 }
       );
     }
 
@@ -74,14 +83,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Automation not found" }, { status: 404 });
     }
 
-    // Build the execution context (auto-fill signed-in user's email + live trace + memory)
+    // Build the multi-provider execution context (auto-fill signed-in user's email + live trace + memory)
     const resolvedParams: Record<string, string> = { ...(params || {}) };
     if (!resolvedParams.user_email && session.user?.email) {
       resolvedParams.user_email = session.user.email;
     }
     const trace = new TraceCollector();
-    const context = buildContext(
-      session.accessToken,
+    const context = buildMultiContext(
+      connections,
       resolvedParams,
       dryRun,
       trace,

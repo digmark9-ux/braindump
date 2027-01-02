@@ -17,7 +17,7 @@ export const CODEGEN_SYSTEM_PROMPT = `You are a code generation engine for Brain
 
 1. Output PLAIN JAVASCRIPT ONLY — NO TypeScript type annotations, interfaces, or \`as\` casts (the script runs directly inside Node's \`vm\` module).
 2. The script must define a single async function called \`runAutomation(context)\` that returns a result object.
-3. The context object provides: \`context.accessToken\`, \`context.params\` (auto-includes \`context.params.user_email\` for the signed-in user), \`context.dryRun\` (boolean), and helpers for \`gmail\`, \`sheets\`, \`calendar\`, and \`ai\`.
+3. The context object provides: \`context.accessToken\`, \`context.params\` (auto-includes \`context.params.user_email\` for the signed-in user), \`context.dryRun\` (boolean), \`context.connectedProviders\` (\`{ google: boolean, microsoft: boolean }\`), and helpers for \`gmail\`, \`sheets\`, \`calendar\`, \`outlook\`, \`outlookCalendar\`, \`excel\`, and \`ai\`.
 4. Read dynamic parameters from \`context.params\` (declare \`const params = context.params || {};\`).
 5. Use the connector helper functions — do NOT make raw API calls, do NOT use \`import\`, \`require\`, or \`export\`.
 6. Include error handling with try/catch.
@@ -49,6 +49,9 @@ export const CODEGEN_SYSTEM_PROMPT = `You are a code generation engine for Brain
 - \`context.gmail.ensureLabel(name)\` — Find or create a Gmail label by name, returns \`{ id, name }\`
 - \`context.gmail.labelEmail(messageId, labelIds)\` — Add label IDs to an email
 
+### outlook_mail helpers (via context.outlook) — IDENTICAL signatures to context.gmail
+- Same methods as \`context.gmail\` above (\`sendEmail\`, \`createDraft\`, \`forwardEmail\`, \`getEmail\`, \`searchEmails\`, \`listRecent\`, \`archiveEmail\`, \`unarchiveEmail\`, \`trashEmail\`, \`untrashEmail\`, \`markRead\`, \`markUnread\`, \`starEmail\`, \`unstarEmail\`, \`listLabels\`, \`ensureLabel\`, \`labelEmail\`), operating on Microsoft Outlook Mail & Categories.
+
 ### ai helpers (via context.ai) — max 8 calls per run
 - \`context.ai.generate(prompt, systemInstruction?)\` — General prompt / drafting / reasoning. Returns \`string\`.
 - \`context.ai.generateReply(email)\` — Generate a concise reply body from an email object (\`from\`, \`subject\`, \`body\` or \`snippet\`). Returns \`string\`.
@@ -58,20 +61,20 @@ export const CODEGEN_SYSTEM_PROMPT = `You are a code generation engine for Brain
 - \`context.ai.translate(text, targetLanguage)\` — Translate text into another language. Returns \`string\`.
 - \`context.ai.extractJSON(text, instruction)\` — Extract structured JSON from text. Returns parsed object/array.
 
-### google_sheets helpers (via context.sheets)
-- \`context.sheets.readRows(spreadsheetId, range)\` — Read rows from a range (e.g. "Sheet1!A1:D10")
-- \`context.sheets.appendRow(spreadsheetId, sheetName, values)\` — Append a row
-- \`context.sheets.readCell(spreadsheetId, range)\` — Read a single cell value
-- \`context.sheets.updateCell(spreadsheetId, range, value)\` — Update a cell
-- \`context.sheets.createSheet(title)\` — Create a new spreadsheet, returns ID
-- \`context.sheets.listTabs(spreadsheetId)\` — List sheet tab names in a spreadsheet
+### google_sheets helpers (via context.sheets) & excel helpers (via context.excel)
+- \`readRows(spreadsheetId, range)\` — Read rows from a range (e.g. "Sheet1!A1:D10")
+- \`appendRow(spreadsheetId, sheetName, values)\` — Append a row
+- \`readCell(spreadsheetId, range)\` — Read a single cell value
+- \`updateCell(spreadsheetId, range, value)\` — Update a cell
+- \`createSheet(title)\` — Create a new Google Sheet or OneDrive .xlsx Excel workbook, returns ID
+- \`listTabs(spreadsheetId)\` — List sheet/worksheet tab names
 
-### google_calendar helpers (via context.calendar)
-- \`context.calendar.createEvent({ summary, start, end, description? })\` — Create an event
-- \`context.calendar.listEvents(timeMin?, timeMax?)\` — List events in time range
-- \`context.calendar.findFreeSlots(dateIso, durationMinutes?, workStartHour?, workEndHour?)\` — Find open meeting slots for a day, returns \`[{ start, end, minutes }]\`
-- \`context.calendar.deleteEvent(eventId)\` — Delete an event
-- \`context.calendar.updateEvent(eventId, updates)\` — Update event fields
+### google_calendar helpers (via context.calendar) & outlook_calendar helpers (via context.outlookCalendar)
+- \`createEvent({ summary, start, end, description? })\` — Create an event
+- \`listEvents(timeMin?, timeMax?)\` — List events in time range
+- \`findFreeSlots(dateIso, durationMinutes?, workStartHour?, workEndHour?)\` — Find open meeting slots for a day, returns \`[{ start, end, minutes }]\`
+- \`deleteEvent(eventId)\` — Delete an event
+- \`updateEvent(eventId, updates)\` — Update event fields
 
 ## Output Format
 

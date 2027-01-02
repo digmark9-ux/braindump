@@ -34,14 +34,15 @@ export default function TermsPage() {
         <p>
           BrainDump lets you describe tasks and recurring workflows in plain English and execute
           them against your connected Google Workspace account (Gmail, Google Calendar, and Google
-          Sheets) with assistance from Google&apos;s Gemini API.
+          Sheets) and/or Microsoft account (Outlook Mail, Outlook Calendar, and Excel on OneDrive)
+          with assistance from Google&apos;s Gemini API.
         </p>
 
         <h2>2. Your Responsibilities</h2>
         <ul>
           <li>
             You are responsible for reviewing workflows in Dry Run / Preview mode and confirming
-            actions before running them live against your Google account.
+            actions before running them live against your connected Google or Microsoft account.
           </li>
           <li>
             AI-generated drafts, summaries, classifications, and schedules may occasionally contain
@@ -49,15 +50,17 @@ export default function TermsPage() {
           </li>
           <li>
             You may not use BrainDump for spam, phishing, harassment, bulk unsolicited outreach, or
-            any unlawful activity, and you must comply with Google&apos;s terms and policies.
+            any unlawful activity, and you must comply with Google&apos;s and Microsoft&apos;s terms
+            and policies.
           </li>
         </ul>
 
-        <h2>3. Connected Google Account</h2>
+        <h2>3. Connected Accounts</h2>
         <p>
-          You grant BrainDump permission to access your Google data solely to perform actions you
-          request, as described in our <Link href="/privacy">Privacy Policy</Link>. You may revoke
-          access at any time through your Google Account settings.
+          You grant BrainDump permission to access your Google and/or Microsoft data solely to
+          perform actions you request, as described in our <Link href="/privacy">Privacy Policy</Link>.
+          You may disconnect a linked account in Preferences or revoke access at any time through
+          your Google or Microsoft account settings.
         </p>
 
         <h2>4. Availability &amp; Disclaimers</h2>

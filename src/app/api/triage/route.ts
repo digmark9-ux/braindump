@@ -11,7 +11,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { createGmailHelpers } from "@/lib/connectors/gmail";
+import { createGmailHelpers, type EmailDetail } from "@/lib/connectors/gmail";
+import { createOutlookMailHelpers } from "@/lib/connectors/microsoft-mail";
+import { resolveConnections } from "@/lib/connections";
 import { generateJSON } from "@/lib/gemini";
 import { buildPreferenceInstruction, sanitizePreferences } from "@/lib/preferences";
 import { formatFeedbackGuidanceBlock, getRecentFeedbackGuidance } from "@/lib/learning";
@@ -59,6 +61,7 @@ export interface TriageSuggestedAction {
 export interface TriageItem {
   id: string;
   threadId: string;
+  provider?: "google" | "microsoft";
   from: string;
   subject: string;
   date: string;
@@ -164,9 +167,17 @@ function fallbackForEmail(email: {
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session?.userId || !session.accessToken) {
+    if (!session?.userId) {
       return NextResponse.json(
         { error: "Not authenticated. Please sign in again." },
+        { status: 401 }
+      );
+    }
+
+    const connections = await resolveConnections(session);
+    if (!connections.google && !connections.microsoft) {
+      return NextResponse.json(
+        { error: "No Google or Microsoft account connected. Please sign in again." },
         { status: 401 }
       );
     }
@@ -177,21 +188,67 @@ export async function POST(req: NextRequest) {
     const prefs = sanitizePreferences(body.preferences);
     const prefBlock = buildPreferenceInstruction(prefs);
 
-    const gmail = createGmailHelpers(session.accessToken, false);
-    const summaries =
-      scope === "recent"
-        ? await gmail.listRecent(maxResults)
-        : await gmail.searchEmails("is:unread", maxResults);
+    type ProviderEmail = EmailDetail & { provider: "google" | "microsoft" };
+    const fetchers: Array<Promise<ProviderEmail[]>> = [];
+    const bothConnected = Boolean(connections.google && connections.microsoft);
+    const perProviderMax = bothConnected
+      ? Math.max(3, Math.ceil(maxResults / 2))
+      : maxResults;
 
-    if (summaries.length === 0) {
+    if (connections.google) {
+      const gmail = createGmailHelpers(connections.google.accessToken, false);
+      fetchers.push(
+        (async () => {
+          const summaries =
+            scope === "recent"
+              ? await gmail.listRecent(perProviderMax)
+              : await gmail.searchEmails("is:unread", perProviderMax);
+          const details = await Promise.all(
+            summaries.map((s) => gmail.getEmail(s.id))
+          );
+          return details.map((d) => ({ ...d, provider: "google" as const }));
+        })().catch((err) => {
+          console.warn("[triage] Gmail fetch error:", err);
+          return [] as ProviderEmail[];
+        })
+      );
+    }
+
+    if (connections.microsoft) {
+      const outlook = createOutlookMailHelpers(
+        connections.microsoft.accessToken,
+        false
+      );
+      fetchers.push(
+        (async () => {
+          const summaries =
+            scope === "recent"
+              ? await outlook.listRecent(perProviderMax)
+              : await outlook.searchEmails("is:unread", perProviderMax);
+          const details = await Promise.all(
+            summaries.map((s) => outlook.getEmail(s.id))
+          );
+          return details.map((d) => ({ ...d, provider: "microsoft" as const }));
+        })().catch((err) => {
+          console.warn("[triage] Outlook fetch error:", err);
+          return [] as ProviderEmail[];
+        })
+      );
+    }
+
+    const batches = await Promise.all(fetchers);
+    const emails: ProviderEmail[] = batches
+      .flat()
+      .sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime())
+      .slice(0, maxResults);
+
+    if (emails.length === 0) {
       return NextResponse.json({ items: [], scope });
     }
 
-    // Fetch full bodies so summaries & questions are actually insightful
-    const emails = await Promise.all(summaries.map((s) => gmail.getEmail(s.id)));
-
     const compactForPrompt = emails.map((e) => ({
       id: e.id,
+      provider: e.provider === "microsoft" ? "outlook" : "gmail",
       from: e.from,
       subject: e.subject,
       date: e.date,
@@ -280,6 +337,7 @@ export async function POST(req: NextRequest) {
       return {
         id: email.id,
         threadId: email.threadId,
+        provider: email.provider,
         from: email.from,
         subject: email.subject,
         date: email.date,

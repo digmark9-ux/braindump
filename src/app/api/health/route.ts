@@ -6,16 +6,22 @@
  */
 
 import { NextResponse } from "next/server";
+import {
+  isGoogleAuthConfigured,
+  isMicrosoftAuthConfigured,
+} from "@/lib/crypto";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const hasSecret = Boolean(process.env.NEXTAUTH_SECRET?.trim());
+  const googleAuthConfigured = isGoogleAuthConfigured();
+  const microsoftAuthConfigured = isMicrosoftAuthConfigured();
+
   const checks = {
-    authConfigured: Boolean(
-      process.env.GOOGLE_CLIENT_ID &&
-        process.env.GOOGLE_CLIENT_SECRET &&
-        process.env.NEXTAUTH_SECRET
-    ),
+    authConfigured: (googleAuthConfigured || microsoftAuthConfigured) && hasSecret,
+    googleAuthConfigured,
+    microsoftAuthConfigured,
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     dbConfigured: Boolean(process.env.DATABASE_URL?.trim()),
     cronConfigured: Boolean(process.env.CRON_SECRET?.trim()),

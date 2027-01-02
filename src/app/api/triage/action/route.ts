@@ -11,6 +11,10 @@ import { authOptions } from "@/lib/auth";
 import { createGmailHelpers } from "@/lib/connectors/gmail";
 import { createCalendarHelpers } from "@/lib/connectors/calendar";
 import { createSheetsHelpers } from "@/lib/connectors/sheets";
+import { createOutlookMailHelpers } from "@/lib/connectors/microsoft-mail";
+import { createOutlookCalendarHelpers } from "@/lib/connectors/microsoft-calendar";
+import { createExcelHelpers } from "@/lib/connectors/microsoft-excel";
+import { resolveConnections } from "@/lib/connections";
 import { generate, generateJSON } from "@/lib/gemini";
 import { buildPreferenceInstruction, sanitizePreferences, type UserPreferences } from "@/lib/preferences";
 import { formatFeedbackGuidanceBlock, getRecentFeedbackGuidance } from "@/lib/learning";
@@ -23,6 +27,7 @@ interface ActionRequest {
   email: {
     id: string;
     threadId: string;
+    provider?: "google" | "microsoft";
     from: string;
     subject: string;
     body: string;
@@ -37,7 +42,7 @@ interface ActionRequest {
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session?.userId || !session.accessToken) {
+    if (!session?.userId) {
       return NextResponse.json(
         { error: "Not authenticated. Please sign in again." },
         { status: 401 }
@@ -51,12 +56,49 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing email details." }, { status: 400 });
     }
 
+    const connections = await resolveConnections(session);
+    if (!connections.google && !connections.microsoft) {
+      return NextResponse.json(
+        { error: "No Google or Microsoft account connected. Please sign in again." },
+        { status: 401 }
+      );
+    }
+
     const prefs = sanitizePreferences(preferences);
     const prefBlock = buildPreferenceInstruction(prefs);
 
-    const gmail = createGmailHelpers(session.accessToken, false);
-    const calendar = createCalendarHelpers(session.accessToken, false);
-    const sheets = createSheetsHelpers(session.accessToken, false);
+    const requestedProvider =
+      email.provider === "microsoft" || email.provider === "google"
+        ? email.provider
+        : connections.primaryProvider;
+
+    const mailProvider: "google" | "microsoft" =
+      requestedProvider === "microsoft" && connections.microsoft
+        ? "microsoft"
+        : requestedProvider === "google" && connections.google
+        ? "google"
+        : connections.google
+        ? "google"
+        : "microsoft";
+
+    const gmail =
+      mailProvider === "microsoft"
+        ? createOutlookMailHelpers(connections.microsoft!.accessToken, false)
+        : createGmailHelpers(connections.google!.accessToken, false);
+
+    const calendar =
+      mailProvider === "microsoft" && connections.microsoft
+        ? createOutlookCalendarHelpers(connections.microsoft.accessToken, false)
+        : connections.google
+        ? createCalendarHelpers(connections.google.accessToken, false)
+        : createOutlookCalendarHelpers(connections.microsoft!.accessToken, false);
+
+    const sheets =
+      mailProvider === "microsoft" && connections.microsoft
+        ? createExcelHelpers(connections.microsoft.accessToken, false)
+        : connections.google
+        ? createSheetsHelpers(connections.google.accessToken, false)
+        : createExcelHelpers(connections.microsoft!.accessToken, false);
 
     let resolvedType: TriageActionType =
       actionType === "custom" ? "deep_summary" : actionType;

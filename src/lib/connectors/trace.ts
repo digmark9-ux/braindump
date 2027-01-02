@@ -8,7 +8,14 @@
 
 export interface TraceStep {
   id: number;
-  connector: "gmail" | "google_sheets" | "google_calendar" | "ai";
+  connector:
+    | "gmail"
+    | "google_sheets"
+    | "google_calendar"
+    | "outlook_mail"
+    | "outlook_calendar"
+    | "excel"
+    | "ai";
   operation: string;
   label: string;
   status: "success" | "error";
@@ -36,17 +43,45 @@ const OP_LABELS: Record<string, string> = {
   "gmail.listLabels": "List Gmail Labels",
   "gmail.ensureLabel": "Find or Create Label",
   "gmail.forwardEmail": "Forward Email",
+  "outlook_mail.sendEmail": "Send Outlook Email",
+  "outlook_mail.createDraft": "Create Outlook Draft",
+  "outlook_mail.getEmail": "Read Outlook Email",
+  "outlook_mail.searchEmails": "Search Outlook Emails",
+  "outlook_mail.listRecent": "List Recent Outlook Emails",
+  "outlook_mail.archiveEmail": "Archive Outlook Email",
+  "outlook_mail.unarchiveEmail": "Restore Outlook Email",
+  "outlook_mail.trashEmail": "Move Outlook Email to Deleted",
+  "outlook_mail.untrashEmail": "Restore Outlook Email",
+  "outlook_mail.markRead": "Mark Outlook Email Read",
+  "outlook_mail.markUnread": "Mark Outlook Email Unread",
+  "outlook_mail.starEmail": "Flag Outlook Email",
+  "outlook_mail.unstarEmail": "Clear Outlook Flag",
+  "outlook_mail.labelEmail": "Categorize Outlook Email",
+  "outlook_mail.listLabels": "List Outlook Categories",
+  "outlook_mail.ensureLabel": "Find or Create Category",
+  "outlook_mail.forwardEmail": "Forward Outlook Email",
   "google_sheets.readRows": "Read Sheet Rows",
   "google_sheets.appendRow": "Append Sheet Row",
   "google_sheets.readCell": "Read Sheet Cell",
   "google_sheets.updateCell": "Update Sheet Cell",
   "google_sheets.createSheet": "Create Spreadsheet",
   "google_sheets.listTabs": "List Sheet Tabs",
+  "excel.readRows": "Read Excel Rows",
+  "excel.appendRow": "Append Excel Row",
+  "excel.readCell": "Read Excel Cell",
+  "excel.updateCell": "Update Excel Cell",
+  "excel.createSheet": "Create Excel Workbook",
+  "excel.listTabs": "List Excel Worksheets",
   "google_calendar.createEvent": "Create Calendar Event",
   "google_calendar.listEvents": "List Calendar Events",
   "google_calendar.findFreeSlots": "Find Free Time Slots",
   "google_calendar.deleteEvent": "Delete Calendar Event",
   "google_calendar.updateEvent": "Update Calendar Event",
+  "outlook_calendar.createEvent": "Create Outlook Event",
+  "outlook_calendar.listEvents": "List Outlook Events",
+  "outlook_calendar.findFreeSlots": "Find Outlook Free Slots",
+  "outlook_calendar.deleteEvent": "Delete Outlook Event",
+  "outlook_calendar.updateEvent": "Update Outlook Event",
   "ai.generate": "Generate with AI",
   "ai.generateReply": "Draft Reply with AI",
   "ai.extractJSON": "Extract JSON with AI",
@@ -56,7 +91,11 @@ const OP_LABELS: Record<string, string> = {
   "ai.translate": "Translate with AI",
 };
 
-function summarizeDetail(key: string, args: unknown[], result: unknown): string | undefined {
+function summarizeDetail(rawKey: string, args: unknown[], result: unknown): string | undefined {
+  const key = rawKey
+    .replace(/^outlook_mail\./, "gmail.")
+    .replace(/^outlook_calendar\./, "google_calendar.")
+    .replace(/^excel\./, "google_sheets.");
   if (key === "gmail.searchEmails") {
     const count = Array.isArray(result) ? result.length : 0;
     const q = typeof args[0] === "string" ? args[0] : "";

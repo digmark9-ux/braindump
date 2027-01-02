@@ -151,6 +151,7 @@ export default function InteractiveInbox({
           email: {
             id: item.id,
             threadId: item.threadId,
+            provider: item.provider,
             from: item.from,
             subject: item.subject,
             body: item.body,
@@ -385,6 +386,11 @@ export default function InteractiveInbox({
                       <span className={`cat-pill cat-${item.category}`}>
                         {CATEGORY_LABELS[item.category]}
                       </span>
+                      {item.provider && (
+                        <span className="provider-tag">
+                          {item.provider === "microsoft" ? "Outlook" : "Gmail"}
+                        </span>
+                      )}
                       {item.priority === "high" && (
                         <span className="badge badge-error">Urgent</span>
                       )}
