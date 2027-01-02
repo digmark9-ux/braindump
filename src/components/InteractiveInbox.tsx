@@ -57,7 +57,10 @@ function formatDate(iso?: string): string {
   });
 }
 
+import { DEMO_INBOX_ITEMS, runDemoInboxAction } from "@/lib/demo-data";
+
 interface InteractiveInboxProps {
+  demoMode?: boolean;
   preferences?: UserPreferences;
   onObserveAction?: (event: {
     actionType: string;
@@ -74,6 +77,7 @@ interface InteractiveInboxProps {
 }
 
 export default function InteractiveInbox({
+  demoMode = false,
   preferences,
   onObserveAction,
   onFeedback,
@@ -91,6 +95,15 @@ export default function InteractiveInbox({
     async (targetScope: "unread" | "recent") => {
       setLoading(true);
       setScanError(null);
+      if (demoMode) {
+        await new Promise((r) => setTimeout(r, 220));
+        setItems(DEMO_INBOX_ITEMS);
+        setUiMap({});
+        setFilter("all");
+        setScanned(true);
+        setLoading(false);
+        return;
+      }
       try {
         const res = await fetch("/api/triage", {
           method: "POST",
@@ -123,7 +136,7 @@ export default function InteractiveInbox({
         setLoading(false);
       }
     },
-    [preferences]
+    [demoMode, preferences]
   );
 
   // Auto-scan unread emails the first time the user opens the Inbox tab
@@ -144,35 +157,41 @@ export default function InteractiveInbox({
     }));
 
     try {
-      const res = await fetch("/api/triage/action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: {
-            id: item.id,
-            threadId: item.threadId,
-            from: item.from,
-            subject: item.subject,
-            body: item.body,
-            snippet: item.snippet,
-            messageIdHeader: item.messageIdHeader,
-          },
-          actionType,
-          instruction,
-          preferences,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setUiMap((prev) => ({
-          ...prev,
-          [item.id]: {
-            ...prev[item.id],
-            busy: false,
-            error: data.details || data.error || "Action failed.",
-          },
-        }));
-        return;
+      let data: any;
+      if (demoMode) {
+        await new Promise((r) => setTimeout(r, 180));
+        data = runDemoInboxAction(item, actionType, instruction, preferences);
+      } else {
+        const res = await fetch("/api/triage/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: {
+              id: item.id,
+              threadId: item.threadId,
+              from: item.from,
+              subject: item.subject,
+              body: item.body,
+              snippet: item.snippet,
+              messageIdHeader: item.messageIdHeader,
+            },
+            actionType,
+            instruction,
+            preferences,
+          }),
+        });
+        data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setUiMap((prev) => ({
+            ...prev,
+            [item.id]: {
+              ...prev[item.id],
+              busy: false,
+              error: data.details || data.error || "Action failed.",
+            },
+          }));
+          return;
+        }
       }
 
       // Behavioral memory learning (works for archives, trash, stars, labels, replies, sheets, tasks, and undos)
