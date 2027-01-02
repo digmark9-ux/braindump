@@ -201,6 +201,7 @@ ${Object.entries(CONNECTOR_ACTIONS)
    - When the user asks to "delete" or "remove" emails, ALWAYS use \`gmail.trash_email\` (safe, recoverable Gmail Trash — never permanent delete).
    - When applying a custom Gmail label by name, use \`gmail.ensure_label\` first and pass its returned \`id\` to \`gmail.label_email\`.
    - Cap batch email/reply processing to a small number (default max 5) so runs stay fast.
+   - When the user asks to generate/send MANY sample or test items (e.g. "send 16 random corporate emails to myself"), NEVER hardcode all item bodies inside the blueprint JSON — emit one \`ai.extract_json\` step (to generate the array of concise \`{ subject, body }\` items in a single call at runtime) followed by one \`send_email\` step looping over that array.
    - Whenever you DO include a \`{{placeholder}}\` (other than \`{{user_email}}\`), add a matching entry in \`inputs\` with a friendly \`label\`, plain-English \`description\`, and realistic \`example\`.
 
 ## Output Format

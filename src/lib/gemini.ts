@@ -19,6 +19,12 @@ export interface GenerationOptions {
   jsonMode?: boolean;
   /** Retained for caller compatibility; Gemini 3.x ignores temperature. */
   temperature?: number;
+  /** Per-request timeout override in milliseconds. */
+  timeoutMs?: number;
+  /** Max retries per model before switching to the fallback model. */
+  maxAttemptsPerModel?: number;
+  /** Absolute epoch ms deadline; stops retrying/waiting once exceeded. */
+  deadlineMs?: number;
 }
 
 function getClient(): GoogleGenerativeAI {
@@ -57,7 +63,8 @@ function sleep(ms: number): Promise<void> {
 async function generateWithModel(
   modelName: string,
   prompt: string,
-  options: GenerationOptions
+  options: GenerationOptions,
+  timeoutMs: number
 ): Promise<string> {
   const genAI = getClient();
   const model = genAI.getGenerativeModel(
@@ -68,7 +75,7 @@ async function generateWithModel(
         ...(options.jsonMode && { responseMimeType: "application/json" }),
       },
     },
-    { timeout: REQUEST_TIMEOUT_MS }
+    { timeout: timeoutMs }
   );
 
   const result = await model.generateContent(prompt);
@@ -84,14 +91,28 @@ export async function generate(
   options: GenerationOptions = {}
 ): Promise<string> {
   let lastError: unknown;
+  const maxAttempts = options.maxAttemptsPerModel ?? MAX_ATTEMPTS_PER_MODEL;
+  const baseTimeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
 
   for (let modelIndex = 0; modelIndex < MODEL_CHAIN.length; modelIndex++) {
     const modelName = MODEL_CHAIN[modelIndex];
     const isLastModel = modelIndex === MODEL_CHAIN.length - 1;
 
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt++) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let attemptTimeout = baseTimeoutMs;
+      if (options.deadlineMs !== undefined) {
+        const remaining = options.deadlineMs - Date.now();
+        if (remaining < 2_500) {
+          throw (
+            lastError ??
+            new Error("The AI took too long to respond. Please try again.")
+          );
+        }
+        attemptTimeout = Math.min(baseTimeoutMs, remaining - 500);
+      }
+
       try {
-        return await generateWithModel(modelName, prompt, options);
+        return await generateWithModel(modelName, prompt, options, attemptTimeout);
       } catch (error) {
         lastError = error;
 
@@ -100,12 +121,18 @@ export async function generate(
           throw error;
         }
 
-        if (isLastModel && attempt === MAX_ATTEMPTS_PER_MODEL) {
+        if (isLastModel && attempt === maxAttempts) {
           throw error;
         }
 
-        const switchingModels = attempt === MAX_ATTEMPTS_PER_MODEL;
+        const switchingModels = attempt === maxAttempts;
         const delay = attempt * RETRY_DELAY_MS;
+        if (
+          options.deadlineMs !== undefined &&
+          options.deadlineMs - Date.now() < delay + 2_500
+        ) {
+          throw error;
+        }
         const message = error instanceof Error ? error.message : String(error);
 
         console.warn(

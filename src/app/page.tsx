@@ -1277,8 +1277,14 @@ function MainApp({ session }: { session: any }) {
 
       if (!res.ok) {
         setErrorMessage({
-          title: data.error || `Request failed (${res.status})`,
-          details: data.details,
+          title:
+            res.status === 504
+              ? "That took too long and timed out."
+              : data.error || `Request failed (${res.status})`,
+          details:
+            res.status === 504
+              ? "Try retrying once, or ask for fewer items at a time (e.g. 5 emails instead of 16)."
+              : data.details,
         });
         setState({ phase: "input" });
         return;

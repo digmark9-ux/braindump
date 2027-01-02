@@ -127,8 +127,13 @@ export async function POST(req: NextRequest) {
       `## User Context\n${prefBlock}`,
     ].join("\n\n");
 
+    const deadlineMs = Date.now() + 48_000;
+
     const blueprintResponse = await generateJSON<BlueprintResponse>(fullPrompt, {
       systemInstruction,
+      timeoutMs: 18_000,
+      maxAttemptsPerModel: 1,
+      deadlineMs,
     });
 
     // 3. If it's a clarification question, return it
@@ -159,6 +164,9 @@ export async function POST(req: NextRequest) {
 
     const code = await generate(buildCodegenPrompt(blueprint), {
       systemInstruction: CODEGEN_SYSTEM_PROMPT,
+      timeoutMs: 18_000,
+      maxAttemptsPerModel: 1,
+      deadlineMs,
     });
 
     // Clean up the code (remove markdown fences if the LLM added them)
