@@ -24,7 +24,7 @@ export const CODEGEN_SYSTEM_PROMPT = `You are a code generation engine for Brain
 7. Return a clear result object with \`success\`, \`message\`, and optional \`data\`.
 8. Add brief comments explaining each step.
 9. The script should be DRY-RUN SAFE — connector helpers already return sample data without side effects when \`context.dryRun\` is true.
-10. When looping over emails/items and calling \`context.ai.*\`, ALWAYS cap the list with \`.slice(0, 5)\` (hard limit: 8 AI calls per run).
+10. When looping over emails/items and calling \`context.ai.*\`, ALWAYS cap the list with \`.slice(0, 5)\` (hard limit: 8 AI calls per run). For generating bulk sample/test items (e.g. 16 emails), make ONE \`context.ai.extractJSON(...)\` call asking for a concise JSON array, then send them in small parallel batches of 4–5 with \`Promise.all\`.
 11. For email reply drafts, derive \`to\` from \`email.from\`, \`subject\` from \`email.subject\` (prefixing \`"Re: "\` only if not already present), \`body\` from \`await context.ai.generateReply(email)\`, and pass \`{ threadId: email.threadId, inReplyTo: email.messageIdHeader }\` so the draft threads cleanly.
 12. Keep it simple and readable. No fancy patterns, no abstractions. Just clear sequential code.
 

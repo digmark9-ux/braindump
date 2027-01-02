@@ -151,15 +151,42 @@ export async function generate(
   throw lastError ?? new Error("Gemini generation failed");
 }
 
-function extractJSON(raw: string): string {
+export function extractJSON(raw: string): string {
   const trimmed = raw.trim();
+
+  // 1. Try direct parse first (handles both objects and arrays without slicing)
+  try {
+    JSON.parse(trimmed);
+    return trimmed;
+  } catch {
+    // fall through to extraction
+  }
+
+  // 2. Try markdown code fence if present
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) {
-    return fenced[1].trim();
+    const inner = fenced[1].trim();
+    try {
+      JSON.parse(inner);
+      return inner;
+    } catch {
+      // continue trying bracket extraction on inner content
+    }
   }
+
+  // 3. Respect whichever top-level delimiter comes first: array `[` vs object `{`
+  const firstBracket = trimmed.indexOf("[");
+  const lastBracket = trimmed.lastIndexOf("]");
   const firstBrace = trimmed.indexOf("{");
   const lastBrace = trimmed.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace > firstBrace) {
+
+  const hasArray = firstBracket !== -1 && lastBracket > firstBracket;
+  const hasObject = firstBrace !== -1 && lastBrace > firstBrace;
+
+  if (hasArray && (!hasObject || firstBracket < firstBrace)) {
+    return trimmed.slice(firstBracket, lastBracket + 1);
+  }
+  if (hasObject) {
     return trimmed.slice(firstBrace, lastBrace + 1);
   }
   return trimmed;

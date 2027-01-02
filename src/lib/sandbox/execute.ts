@@ -14,7 +14,7 @@
 import { AutomationContext, AutomationResult } from "../connectors";
 
 export interface ExecutionOptions {
-  /** Timeout in milliseconds. Default: 30s */
+  /** Timeout in milliseconds. Default: 52s (inside Vercel maxDuration=60) */
   timeoutMs?: number;
 }
 
@@ -29,7 +29,7 @@ export async function executeScript(
   context: AutomationContext,
   options: ExecutionOptions = {}
 ): Promise<AutomationResult> {
-  const timeoutMs = options.timeoutMs ?? 30_000;
+  const timeoutMs = options.timeoutMs ?? 52_000;
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
   try {
