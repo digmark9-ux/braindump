@@ -494,8 +494,8 @@ function App() {
           </div>
           <h1>Do a task once, or automate it forever.</h1>
           <p className="signin-sub">
-            Connect Google, Microsoft, or both. Run a one-time task right now or
-            build a recurring automation — preview every step safely first.
+            Connect Google, Microsoft, or both. Ask for a task or automation,
+            approve the plan, and it runs right away.
           </p>
           <div className="signin-actions">
             <button
@@ -791,7 +791,7 @@ function MainApp({ session }: { session: any }) {
       {
         selector: '[data-tour="composer"]',
         title: "Describe what you need",
-        body: "Type in plain English (or click Speak). Every request previews its steps first and can dry-run safely before touching Gmail, Calendar, or Sheets.",
+        body: "Type in plain English (or click Speak). I'll ask if anything is unclear, show the plan for approval, and run it once you say go.",
         padding: 8,
       },
       {
@@ -1851,7 +1851,7 @@ function MainApp({ session }: { session: any }) {
             />
           )}
 
-          {/* Phase: Preview */}
+          {/* Phase: Approval */}
           {state.phase === "preview" && (
             <PreviewPhase
               automation={state.automation}
@@ -1861,6 +1861,7 @@ function MainApp({ session }: { session: any }) {
                 setParams((prev) => ({ ...prev, [key]: value }))
               }
               onRefine={handleRefine}
+              onApprove={() => executeRun(state.automation, false)}
               onDryRun={() => executeRun(state.automation, true)}
               onBack={handleReset}
             />
@@ -2515,7 +2516,7 @@ function ClarificationPhase({
   );
 }
 
-// ─── Preview Phase ────────────────────────────────────────────
+// ─── Approval Phase ───────────────────────────────────────────
 
 function PreviewPhase({
   automation,
@@ -2523,6 +2524,7 @@ function PreviewPhase({
   params,
   onParamChange,
   onRefine,
+  onApprove,
   onDryRun,
   onBack,
 }: {
@@ -2531,9 +2533,11 @@ function PreviewPhase({
   params: Record<string, string>;
   onParamChange: (key: string, value: string) => void;
   onRefine: (refinement: string) => void;
+  onApprove: () => void;
   onDryRun: () => void;
   onBack: () => void;
 }) {
+  const [showMore, setShowMore] = useState(false);
   const [showCode, setShowCode] = useState(false);
   const [refinement, setRefinement] = useState("");
 
@@ -2546,187 +2550,183 @@ function PreviewPhase({
   const actions: Array<{ connector: string; operation: string }> =
     Array.isArray(automation.blueprint?.actions) ? automation.blueprint.actions : [];
   const hasSideEffects = actions.some((a) => SIDE_EFFECT_OPS.has(a.operation));
+  const isCron = mode === "automation" && automation.blueprint?.trigger?.type === "cron";
 
   return (
-    <>
-      <div className="card">
-        <div className="card-header">
-          <span className="card-title">{automation.title}</span>
-          <span className={`badge ${mode === "automation" ? "badge-automation" : "badge-task"}`}>
-            {mode === "automation" ? "Automation" : "One-time Task"}
-          </span>
-        </div>
-        <p className="card-description">{automation.description}</p>
-
-        <div style={{ marginBottom: "0.9rem" }}>
-          <strong style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-            {mode === "automation" ? "Schedule / Trigger: " : "Runs: "}
-          </strong>
-          <span style={{ fontSize: "0.85rem" }}>
-            {mode === "task"
-              ? "Once, right now (after you confirm)"
-              : automation.blueprint?.trigger?.type === "cron"
-              ? `${automation.blueprint.trigger.humanReadable} — runs automatically via /api/cron/run when Postgres & CRON_SECRET are configured${
-                  formatNextRun(automation.nextRunAt)
-                    ? ` (next: ${formatNextRun(automation.nextRunAt)})`
-                    : ""
-                }`
-              : automation.blueprint?.trigger?.type === "webhook"
-              ? `On webhook: ${automation.blueprint.trigger.event} (manual trigger for now)`
-              : "Recurring / on demand"}
-          </span>
-        </div>
-
-        <strong style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-          Steps ({actions.length}):
-        </strong>
-        <div className="flow-list">
-          {actions.map((action, i) => (
-            <div key={i} className="flow-step">
-              <span className="flow-index">{i + 1}</span>
-              <span className={`flow-connector connector-${action.connector}`}>
-                {formatConnectorLabel(action.connector)}
-              </span>
-              <span>{formatOperationLabel(action.operation)}</span>
-            </div>
-          ))}
-        </div>
-
-        {usesAutoEmail && (
-          <p className="auto-param-note">
-            ✓ Using <strong>{userEmail}</strong> automatically for your email.
-          </p>
-        )}
-
-        {editablePlaceholders.length > 0 && (
-          <div style={{ marginTop: "1rem" }}>
-            <strong
-              style={{
-                display: "block",
-                fontSize: "0.85rem",
-                color: "var(--text)",
-                marginBottom: "0.15rem",
-              }}
-            >
-              A couple quick details before running live
-            </strong>
-            <p
-              style={{
-                fontSize: "0.78rem",
-                color: "var(--text-muted)",
-                marginBottom: "0.65rem",
-              }}
-            >
-              Preview uses sample data — fill these in only when you&apos;re ready to run for real.
-            </p>
-            <div style={{ display: "grid", gap: "0.75rem" }}>
-              {editablePlaceholders.map((key) => {
-                const info = describeParameter(key, automation.blueprint);
-                return (
-                  <div key={key}>
-                    <label
-                      className="param-label"
-                      htmlFor={`param-${key}`}
-                      style={{ fontWeight: 600, color: "var(--text)", fontSize: "0.83rem" }}
-                    >
-                      {info.label}
-                    </label>
-                    {info.description && (
-                      <p
-                        style={{
-                          fontSize: "0.76rem",
-                          color: "var(--text-muted)",
-                          margin: "0.1rem 0 0.35rem",
-                        }}
-                      >
-                        {info.description}
-                      </p>
-                    )}
-                    <div className="clarification-input">
-                      <input
-                        id={`param-${key}`}
-                        type="text"
-                        placeholder={info.example}
-                        value={params[key] ?? ""}
-                        onChange={(e) => onParamChange(key, e.target.value)}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {hasSideEffects && (
-          <div className="safety-note">
-            {mode === "task"
-              ? "Preview uses sample data only — nothing is sent, created, or changed in your Google account until you click Run Task Now."
-              : "Test uses sample data only — nothing is sent, created, or changed in your Google account until you click Approve & Run Live."}
-          </div>
-        )}
+    <div className="card">
+      <div className="card-header">
+        <span className="card-title">{automation.title}</span>
+        <span className={`badge ${mode === "automation" ? "badge-automation" : "badge-task"}`}>
+          {mode === "automation" ? "Automation" : "One-time Task"}
+        </span>
       </div>
 
-      {/* Natural-language tweak box */}
-      <div className="card">
-        <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>
-          Want to tweak anything?
-        </span>
-        <div className="refine-row">
-          <input
-            type="text"
-            placeholder={
-              mode === "task"
-                ? 'e.g. "make this run every morning at 8am" or "limit to 3 emails"'
-                : 'e.g. "run this once right now" or "skip newsletters"'
-            }
-            value={refinement}
-            onChange={(e) => setRefinement(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && refinement.trim()) {
-                onRefine(refinement);
-                setRefinement("");
-              }
-            }}
-          />
-          <button
-            className="btn btn-outline"
-            disabled={!refinement.trim()}
-            onClick={() => {
-              onRefine(refinement);
-              setRefinement("");
+      <p className="card-description">{automation.description}</p>
+
+      {isCron && automation.blueprint?.trigger?.type === "cron" && (
+        <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.85rem" }}>
+          <strong style={{ color: "var(--text)" }}>Schedule: </strong>
+          {automation.blueprint.trigger.humanReadable}
+          {formatNextRun(automation.nextRunAt) ? ` · next ${formatNextRun(automation.nextRunAt)}` : ""}
+        </p>
+      )}
+
+      <strong style={{ fontSize: "0.78rem", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+        Ready to run ({actions.length} {actions.length === 1 ? "step" : "steps"})
+      </strong>
+      <div className="flow-list" style={{ marginTop: "0.45rem" }}>
+        {actions.map((action, i) => (
+          <div key={i} className="flow-step">
+            <span className="flow-index">{i + 1}</span>
+            <span className={`flow-connector connector-${action.connector}`}>
+              {formatConnectorLabel(action.connector)}
+            </span>
+            <span>{formatOperationLabel(action.operation)}</span>
+          </div>
+        ))}
+      </div>
+
+      {usesAutoEmail && (
+        <p className="auto-param-note">
+          Using <strong>{userEmail}</strong> automatically for your email.
+        </p>
+      )}
+
+      {editablePlaceholders.length > 0 && (
+        <div style={{ marginTop: "1rem" }}>
+          <strong
+            style={{
+              display: "block",
+              fontSize: "0.85rem",
+              color: "var(--text)",
+              marginBottom: "0.35rem",
             }}
           >
-            Update
+            Quick details needed
+          </strong>
+          <div style={{ display: "grid", gap: "0.7rem" }}>
+            {editablePlaceholders.map((key) => {
+              const info = describeParameter(key, automation.blueprint);
+              return (
+                <div key={key}>
+                  <label
+                    className="param-label"
+                    htmlFor={`param-${key}`}
+                    style={{ fontWeight: 600, color: "var(--text)", fontSize: "0.82rem" }}
+                  >
+                    {info.label}
+                  </label>
+                  {info.description && (
+                    <p
+                      style={{
+                        fontSize: "0.75rem",
+                        color: "var(--text-muted)",
+                        margin: "0.1rem 0 0.3rem",
+                      }}
+                    >
+                      {info.description}
+                    </p>
+                  )}
+                  <div className="clarification-input">
+                    <input
+                      id={`param-${key}`}
+                      type="text"
+                      placeholder={info.example}
+                      value={params[key] ?? ""}
+                      onChange={(e) => onParamChange(key, e.target.value)}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {hasSideEffects && (
+        <div className="safety-note" style={{ marginTop: "0.9rem" }}>
+          {isCron
+            ? "Runs once right now and saves the schedule. Nothing changes in your connected account until you approve."
+            : "Nothing changes in your connected account until you click Approve & run."}
+        </div>
+      )}
+
+      <div className="submit-row" style={{ marginTop: "1.1rem", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+        <button className="btn btn-outline" onClick={onBack}>
+          ← Back
+        </button>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={onDryRun}
+            title="Test with sample data without touching your real account"
+          >
+            Sample run
+          </button>
+          <button className="btn btn-primary" onClick={onApprove}>
+            {isCron ? "Approve & activate" : "Approve & run"}
           </button>
         </div>
       </div>
 
-      {/* Collapsible code preview */}
-      <div className="card">
-        <div className="card-header" style={{ marginBottom: showCode ? "0.75rem" : 0 }}>
-          <button className="code-toggle" onClick={() => setShowCode((v) => !v)}>
-            {showCode ? "▾" : "▸"} View generated code
-          </button>
-          <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-            JavaScript
-          </span>
-        </div>
-        {showCode && (
-          <pre className="code-block">
-            <code>{automation.code}</code>
-          </pre>
+      <div style={{ marginTop: "0.95rem", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "0.7rem" }}>
+        <button
+          type="button"
+          className="code-toggle"
+          onClick={() => setShowMore((v) => !v)}
+        >
+          {showMore ? "▾" : "▸"} Tweak plan or view code
+        </button>
+
+        {showMore && (
+          <div style={{ marginTop: "0.75rem", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+            <div className="refine-row" style={{ marginTop: 0 }}>
+              <input
+                type="text"
+                placeholder={
+                  mode === "task"
+                    ? 'e.g. "limit to 3 emails" or "make this daily at 8am"'
+                    : 'e.g. "run once right now" or "skip newsletters"'
+                }
+                value={refinement}
+                onChange={(e) => setRefinement(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && refinement.trim()) {
+                    onRefine(refinement);
+                    setRefinement("");
+                  }
+                }}
+              />
+              <button
+                className="btn btn-outline"
+                disabled={!refinement.trim()}
+                onClick={() => {
+                  onRefine(refinement);
+                  setRefinement("");
+                }}
+              >
+                Update
+              </button>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                className="code-toggle"
+                onClick={() => setShowCode((v) => !v)}
+              >
+                {showCode ? "▾" : "▸"} View generated code (JavaScript)
+              </button>
+              {showCode && (
+                <pre className="code-block" style={{ marginTop: "0.5rem" }}>
+                  <code>{automation.code}</code>
+                </pre>
+              )}
+            </div>
+          </div>
         )}
       </div>
-
-      <div className="submit-row">
-        <button className="btn btn-outline" onClick={onBack}>
-          ← Home
-        </button>
-        <button className="btn btn-primary" onClick={onDryRun}>
-          {mode === "task" ? "Preview Task" : "Test Automation"}
-        </button>
-      </div>
-    </>
+    </div>
   );
 }
