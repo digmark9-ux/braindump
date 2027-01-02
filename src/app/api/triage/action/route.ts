@@ -13,6 +13,7 @@ import { createCalendarHelpers } from "@/lib/connectors/calendar";
 import { createSheetsHelpers } from "@/lib/connectors/sheets";
 import { generate, generateJSON } from "@/lib/gemini";
 import { buildPreferenceInstruction, sanitizePreferences, type UserPreferences } from "@/lib/preferences";
+import { formatFeedbackGuidanceBlock, getRecentFeedbackGuidance } from "@/lib/learning";
 import type { TriageActionType } from "../route";
 
 export const dynamic = "force-dynamic";
@@ -310,6 +311,11 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const feedbackBlock = formatFeedbackGuidanceBlock(
+      await getRecentFeedbackGuidance(session.userId, 5)
+    );
+    const enrichedPrefBlock = feedbackBlock ? `${prefBlock}\n\n${feedbackBlock}` : prefBlock;
+
     if (resolvedType === "deep_summary") {
       const text = await generate(
         [
@@ -321,7 +327,7 @@ export async function POST(req: NextRequest) {
           (email.body || email.snippet || "").slice(0, 6000),
         ].join("\n"),
         {
-          systemInstruction: `You summarize emails clearly and concisely with crisp bullet points. No preamble.\n\n${prefBlock}`,
+          systemInstruction: `You summarize emails clearly and concisely with crisp bullet points. No preamble.\n\n${enrichedPrefBlock}`,
         }
       );
       return NextResponse.json({
@@ -351,7 +357,7 @@ export async function POST(req: NextRequest) {
           "Return ONLY the reply body (no subject, headers, or extra commentary).",
         ].join("\n"),
         {
-          systemInstruction: `You write natural, well-calibrated email replies. Return only the reply body.\n\n${prefBlock}`,
+          systemInstruction: `You write natural, well-calibrated email replies. Return only the reply body.\n\n${enrichedPrefBlock}`,
         }
       );
 

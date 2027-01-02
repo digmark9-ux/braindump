@@ -13,7 +13,11 @@ import { authOptions } from "@/lib/auth";
 import { generateJSON } from "@/lib/gemini";
 import { CONNECTOR_ACTIONS } from "@/lib/prompts/blueprint";
 import { prisma } from "@/lib/db";
-import { sanitizePromptText } from "@/lib/learning";
+import {
+  formatFeedbackGuidanceBlock,
+  getRecentFeedbackGuidance,
+  sanitizePromptText,
+} from "@/lib/learning";
 import { buildPreferenceInstruction } from "@/lib/preferences";
 
 export const dynamic = "force-dynamic";
@@ -55,6 +59,9 @@ export async function POST(req: NextRequest) {
 
     const question = rawQuestion.slice(0, 400);
     const prefBlock = buildPreferenceInstruction(body.preferences);
+    const feedbackBlock = formatFeedbackGuidanceBlock(
+      await getRecentFeedbackGuidance(session.userId, 5)
+    );
 
     const systemInstruction = [
       "You are the BrainDump capability advisor.",
@@ -62,6 +69,7 @@ export async function POST(req: NextRequest) {
       "",
       "User context (tailor suggestions to this):",
       prefBlock,
+      ...(feedbackBlock ? ["", feedbackBlock] : []),
       "",
       "Supported connectors & capabilities:",
       CAPABILITY_SUMMARY,

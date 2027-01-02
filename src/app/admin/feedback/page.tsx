@@ -80,7 +80,7 @@ function FeedbackDashboard() {
   const [feedback, setFeedback] = useState<FeedbackRow[]>([]);
   const [examples, setExamples] = useState<ExampleRow[]>([]);
   const [filter, setFilter] = useState<
-    "all" | "down" | "up" | "fix_with_ai" | "capability_gap"
+    "all" | "user_feedback" | "down" | "up" | "fix_with_ai" | "capability_gap"
   >("all");
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -155,6 +155,7 @@ function FeedbackDashboard() {
     return feedback.filter((row) => {
       if (filter === "up") return row.rating === "up";
       if (filter === "down") return row.rating === "down";
+      if (filter === "user_feedback") return row.kind === "user_feedback";
       if (filter === "fix_with_ai") return row.kind === "fix_with_ai";
       if (filter === "capability_gap") return row.kind === "capability_gap";
       return true;
@@ -324,7 +325,7 @@ npx prisma db push`}</code>
         <div className="section-head">
           <h2>Recent Feedback ({filteredFeedback.length})</h2>
           <div className="filter-pills">
-            {(["all", "down", "up", "fix_with_ai", "capability_gap"] as const).map((f) => (
+            {(["all", "user_feedback", "down", "up", "fix_with_ai", "capability_gap"] as const).map((f) => (
               <button
                 key={f}
                 className={`filter-pill ${filter === f ? "active" : ""}`}
@@ -332,6 +333,8 @@ npx prisma db push`}</code>
               >
                 {f === "all"
                   ? "All"
+                  : f === "user_feedback"
+                  ? "Feedback notes"
                   : f === "down"
                   ? "Issues"
                   : f === "up"

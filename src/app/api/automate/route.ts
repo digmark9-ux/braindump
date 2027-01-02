@@ -18,7 +18,12 @@ import { prisma } from "@/lib/db";
 import { generate, generateJSON } from "@/lib/gemini";
 import { createAutomationToken } from "@/lib/automation-token";
 import { buildPreferenceInstruction, sanitizePreferences } from "@/lib/preferences";
-import { formatFewShotBlock, getFewShotExamples } from "@/lib/learning";
+import {
+  formatFeedbackGuidanceBlock,
+  formatFewShotBlock,
+  getFewShotExamples,
+  getRecentFeedbackGuidance,
+} from "@/lib/learning";
 import { computeNextRunAt, isValidCron } from "@/lib/schedule";
 import {
   BlueprintResponse,
@@ -83,13 +88,18 @@ export async function POST(req: NextRequest) {
     const effectiveInput =
       trimmedInput || `${previousBlueprint?.title ?? "Workflow"} — ${trimmedRefinement}`;
 
-    // Retrieve top matching sanitized winning examples from past testers
-    const fewShotExamples = await getFewShotExamples(effectiveInput, 2);
+    // Retrieve winning few-shot examples + recent tester feedback to guide generation
+    const [fewShotExamples, feedbackItems] = await Promise.all([
+      getFewShotExamples(effectiveInput, 2),
+      getRecentFeedbackGuidance(session.userId, 5),
+    ]);
     const fewShotBlock = formatFewShotBlock(fewShotExamples);
+    const feedbackBlock = formatFeedbackGuidanceBlock(feedbackItems);
 
     const systemInstruction = [
       BLUEPRINT_SYSTEM_PROMPT,
       ...(fewShotBlock ? [fewShotBlock] : []),
+      ...(feedbackBlock ? [feedbackBlock] : []),
       `## User Context\n${prefBlock}`,
     ].join("\n\n");
 

@@ -16,6 +16,7 @@ import InteractiveInbox from "@/components/InteractiveInbox";
 import SpotlightTour, { type TourStep } from "@/components/SpotlightTour";
 import CapabilityAdvisor from "@/components/CapabilityAdvisor";
 import OnboardingModal from "@/components/OnboardingModal";
+import FeedbackModal, { type FeedbackSubmitPayload } from "@/components/FeedbackModal";
 import {
   DEFAULT_USER_PREFERENCES,
   sanitizePreferences,
@@ -33,11 +34,6 @@ import {
   sanitizeMemory,
   type MemoryCounters,
 } from "@/lib/memory";
-import {
-  DEMO_INITIAL_SAVED,
-  buildDemoAutomation,
-  runDemoAutomationResult,
-} from "@/lib/demo-data";
 
 export default function Home() {
   return (
@@ -432,9 +428,8 @@ function formatNextRun(iso: string | null | undefined): string | null {
 
 function App() {
   const { data: session, status } = useSession();
-  const [demoMode, setDemoMode] = useState(false);
 
-  if (status === "loading" && !demoMode) {
+  if (status === "loading") {
     return (
       <div className="container">
         <div className="loading" style={{ minHeight: "75vh" }}>
@@ -445,58 +440,40 @@ function App() {
     );
   }
 
-  if (!session && demoMode) {
-    return (
-      <MainApp
-        session={{
-          userId: "demo-user",
-          user: { name: "Demo", email: "demo@braindump.local" },
-        }}
-        demoMode
-        onExitDemo={() => setDemoMode(false)}
-      />
-    );
-  }
-
   if (!session) {
     return (
       <div className="container">
         <div className="signin-page">
+          <div className="hero-badge">
+            <span className="hero-dot" />
+            <span>Powered by Gemini + Google Workspace</span>
+          </div>
           <h1>Do a task once, or automate it forever.</h1>
           <p className="signin-sub">
-            Describe what you want with Gmail, Calendar, and Sheets in plain English.
-            Preview every step safely before anything runs live.
+            Ask BrainDump to run a one-time task right now, or build a recurring
+            automation. Preview every step safely before anything runs live.
           </p>
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem", alignItems: "center" }}>
-            <button className="btn-google" onClick={() => signIn("google")}>
-              <svg width="20" height="20" viewBox="0 0 24 24">
-                <path
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  fill="#4285F4"
-                />
-                <path
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  fill="#34A853"
-                />
-                <path
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                  fill="#FBBC05"
-                />
-                <path
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                  fill="#EA4335"
-                />
-              </svg>
-              Continue with Google
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => setDemoMode(true)}
-            >
-              Try Demo Mode (no sign-in)
-            </button>
-          </div>
+          <button className="btn-google" onClick={() => signIn("google")}>
+            <svg width="20" height="20" viewBox="0 0 24 24">
+              <path
+                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                fill="#4285F4"
+              />
+              <path
+                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                fill="#34A853"
+              />
+              <path
+                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                fill="#FBBC05"
+              />
+              <path
+                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                fill="#EA4335"
+              />
+            </svg>
+            Continue with Google
+          </button>
           <div className="service-pills">
             <span className="flow-connector connector-gmail">Gmail</span>
             <span className="flow-connector connector-google_calendar">Calendar</span>
@@ -516,22 +493,22 @@ function App() {
               <div className="flow-step">
                 <span className="flow-index">1</span>
                 <span className="flow-connector connector-gmail">Gmail</span>
-                <span>Find unread emails</span>
+                <span>Search unread emails (skip newsletters)</span>
               </div>
               <div className="flow-step">
                 <span className="flow-index">2</span>
                 <span className="flow-connector connector-gmail">Gmail</span>
-                <span>Read full email &amp; thread headers</span>
+                <span>Read full email body &amp; thread headers</span>
               </div>
               <div className="flow-step">
                 <span className="flow-index">3</span>
                 <span className="flow-connector connector-ai">AI</span>
-                <span>Draft concise, context-aware reply</span>
+                <span>Generate concise, context-aware reply</span>
               </div>
               <div className="flow-step">
                 <span className="flow-index">4</span>
                 <span className="flow-connector connector-gmail">Gmail</span>
-                <span>Save threaded draft for review</span>
+                <span>Save threaded draft reply for review</span>
               </div>
             </div>
           </div>
@@ -545,15 +522,7 @@ function App() {
 
 // ─── Main App Component ───────────────────────────────────────
 
-function MainApp({
-  session,
-  demoMode = false,
-  onExitDemo,
-}: {
-  session: any;
-  demoMode?: boolean;
-  onExitDemo?: () => void;
-}) {
+function MainApp({ session }: { session: any }) {
   const storageKey = `${STORAGE_KEY_PREFIX}${session.userId || session.user?.email || "default"}`;
   const prefsKey = `braindump_prefs_v1_${session.userId || session.user?.email || "default"}`;
   const tourKey = `braindump_tour_v1_seen_${session.userId || session.user?.email || "default"}`;
@@ -574,6 +543,7 @@ function MainApp({
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
   const [showPrefs, setShowPrefs] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showFeedback, setShowFeedback] = useState(false);
   const [showTour, setShowTour] = useState(false);
   const tourReturnTabRef = useRef<ActiveTab | null>(null);
   const tourAutoCheckedRef = useRef(false);
@@ -735,8 +705,7 @@ function MainApp({
     }
     setPreferences(localPrefs);
 
-    // Sync from Postgres if DATABASE_URL is configured (skip in Demo Mode)
-    if (demoMode) return;
+    // Sync from Postgres if DATABASE_URL is configured
     fetch("/api/preferences")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -758,7 +727,7 @@ function MainApp({
         }
       })
       .catch(() => {});
-  }, [demoMode, prefsKey]);
+  }, [prefsKey]);
 
   const updatePreferences = useCallback(
     (next: UserPreferences) => {
@@ -769,14 +738,13 @@ function MainApp({
       } catch {
         // ignore storage quota errors
       }
-      if (demoMode) return;
       fetch("/api/preferences", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ preferences: clean }),
       }).catch(() => {});
     },
-    [demoMode, prefsKey]
+    [prefsKey]
   );
 
   const persistMemory = useCallback(
@@ -799,17 +767,15 @@ function MainApp({
         } catch {
           // ignore
         }
-        if (!demoMode) {
-          fetch("/api/preferences", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ preferences: next }),
-          }).catch(() => {});
-        }
+        fetch("/api/preferences", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ preferences: next }),
+        }).catch(() => {});
         return next;
       });
     },
-    [demoMode, memoryKey, prefsKey]
+    [memoryKey, prefsKey]
   );
 
   const handleObserveInboxAction = useCallback(
@@ -847,14 +813,48 @@ function MainApp({
       prompt?: string;
       blueprint?: unknown;
     }) => {
-      if (demoMode) return;
       fetch("/api/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       }).catch(() => {});
     },
-    [demoMode]
+    []
+  );
+
+  const handleSubmitWrittenFeedback = useCallback(
+    async (payload: FeedbackSubmitPayload): Promise<{ persisted: boolean }> => {
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "user_feedback",
+          rating: payload.rating,
+          title: payload.area,
+          note: payload.note,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Could not save feedback.");
+      }
+      const data = await res.json().catch(() => ({}));
+
+      if (payload.applyToMyAI) {
+        const concise = `[${payload.area}] ${payload.note}`.slice(0, 180);
+        const existing = preferences.customNotes.trim();
+        if (!existing.includes(payload.note.slice(0, 40))) {
+          const merged = existing ? `${existing}\n${concise}` : concise;
+          updatePreferences({
+            ...preferences,
+            customNotes: merged.slice(-500),
+          });
+        }
+      }
+
+      return { persisted: Boolean(data?.persisted) };
+    },
+    [preferences, updatePreferences]
   );
 
   const persistLocal = useCallback(
@@ -870,10 +870,6 @@ function MainApp({
 
   // Hydrate saved automations from localStorage + optional backend DB
   useEffect(() => {
-    if (demoMode) {
-      setSavedAutomations(DEMO_INITIAL_SAVED);
-      return;
-    }
     let local: SavedAutomation[] = [];
     try {
       const raw = localStorage.getItem(storageKey);
@@ -915,7 +911,7 @@ function MainApp({
       .catch(() => {
         // ignore background sync failures
       });
-  }, [demoMode, storageKey, persistLocal]);
+  }, [storageKey, persistLocal]);
 
   const upsertSavedAutomation = useCallback(
     (
@@ -980,8 +976,6 @@ function MainApp({
       return next;
     });
 
-    if (demoMode) return;
-
     try {
       const res = await fetch(`/api/automations/${encodeURIComponent(item.id)}`, {
         method: "PATCH",
@@ -1037,7 +1031,6 @@ function MainApp({
       persistLocal(next);
       return next;
     });
-    if (demoMode) return;
     fetch(`/api/automations?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(
       () => {}
     );
@@ -1122,15 +1115,6 @@ function MainApp({
     );
     setState({ phase: "loading" });
 
-    if (demoMode) {
-      await new Promise((r) => setTimeout(r, 280));
-      const demoAuto = buildDemoAutomation(promptInput, modeToSend);
-      setParams({});
-      upsertSavedAutomation(demoAuto, { status: "draft" });
-      setState({ phase: "preview", automation: demoAuto });
-      return;
-    }
-
     try {
       const res = await fetch("/api/automate", {
         method: "POST",
@@ -1183,17 +1167,6 @@ function MainApp({
     setLoadingMessage("Updating your workflow...");
     setState({ phase: "loading" });
 
-    if (demoMode) {
-      await new Promise((r) => setTimeout(r, 240));
-      const updated = buildDemoAutomation(
-        `${previous.title} (${refinement.trim()})`,
-        getItemMode(previous)
-      );
-      upsertSavedAutomation({ ...updated, id: previous.id }, { status: "draft" });
-      setState({ phase: "preview", automation: { ...updated, id: previous.id } });
-      return;
-    }
-
     try {
       const res = await fetch("/api/automate", {
         method: "POST",
@@ -1240,28 +1213,6 @@ function MainApp({
     setTab("build");
     setErrorMessage(null);
     setState({ phase: "running", automation });
-
-    if (demoMode) {
-      await new Promise((r) => setTimeout(r, 340));
-      const demoRes = runDemoAutomationResult(getItemMode(automation));
-      const existing = savedAutomations.find((a) => a.id === automation.id);
-      upsertSavedAutomation(automation, {
-        status: "tested",
-        lastRunAt: new Date().toISOString(),
-        runCount: (existing?.runCount ?? 0) + 1,
-      });
-      setState({
-        phase: "result",
-        automation,
-        runResult: {
-          ...demoRes,
-          message: dryRun
-            ? demoRes.message
-            : "Sign in with Google to run this workflow live on your real Gmail, Calendar, or Sheets.",
-        },
-      });
-      return;
-    }
 
     try {
       const res = await fetch("/api/run", {
@@ -1408,6 +1359,13 @@ function MainApp({
         <div className="user-pill">
           <button
             type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setShowFeedback(true)}
+          >
+            Feedback
+          </button>
+          <button
+            type="button"
             className="icon-btn"
             onClick={handleStartTour}
             title="Replay tutorial"
@@ -1425,34 +1383,18 @@ function MainApp({
           >
             ⚙
           </button>
-          {demoMode ? (
-            <>
-              <span className="badge badge-muted">Demo</span>
-              <button className="btn btn-primary btn-sm" onClick={() => signIn("google")}>
-                Sign in
-              </button>
-              {onExitDemo && (
-                <button className="link-btn" onClick={onExitDemo}>
-                  Exit
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              {session.user?.image && (
-                <img
-                  src={session.user.image}
-                  alt=""
-                  className="user-avatar"
-                  referrerPolicy="no-referrer"
-                />
-              )}
-              {session.user?.email && <span>{session.user.email.split("@")[0]}</span>}
-              <button className="link-btn" onClick={() => signOut()}>
-                Sign out
-              </button>
-            </>
+          {session.user?.image && (
+            <img
+              src={session.user.image}
+              alt=""
+              className="user-avatar"
+              referrerPolicy="no-referrer"
+            />
           )}
+          {session.user?.email && <span>{session.user.email.split("@")[0]}</span>}
+          <button className="link-btn" onClick={() => signOut()}>
+            Sign out
+          </button>
         </div>
       </nav>
 
@@ -1498,7 +1440,6 @@ function MainApp({
       {/* Tab: Interactive Inbox */}
       {tab === "inbox" ? (
         <InteractiveInbox
-          demoMode={demoMode}
           preferences={preferences}
           onObserveAction={handleObserveInboxAction}
           onFeedback={sendFeedback}
@@ -1672,7 +1613,6 @@ function MainApp({
 
               {/* Ask what BrainDump can do */}
               <CapabilityAdvisor
-                demoMode={demoMode}
                 preferences={preferences}
                 onSelectPrompt={(prompt, mode, runNow) => {
                   setPreferredMode(mode);
@@ -1861,6 +1801,13 @@ function MainApp({
               // ignore storage errors
             }
           }}
+        />
+      )}
+
+      {showFeedback && (
+        <FeedbackModal
+          onSubmit={handleSubmitWrittenFeedback}
+          onClose={() => setShowFeedback(false)}
         />
       )}
 

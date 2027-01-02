@@ -237,3 +237,83 @@ export function formatFewShotBlock(examples: FewShotExample[]): string {
     ...formatted,
   ].join("\n\n");
 }
+
+export interface FeedbackGuidanceItem {
+  id: string;
+  area: string;
+  rating: string | null;
+  note: string;
+}
+
+/**
+ * Retrieve recent sanitized tester feedback notes from Postgres so the AI
+ * directly learns from real user feedback on future responses.
+ * Prioritizes the current user's own notes, then recent global tester notes.
+ */
+export async function getRecentFeedbackGuidance(
+  userId?: string,
+  limit: number = 5
+): Promise<FeedbackGuidanceItem[]> {
+  if (!process.env.DATABASE_URL) return [];
+
+  try {
+    const [personalRows, globalRows] = await Promise.all([
+      userId
+        ? prisma.feedback.findMany({
+            where: {
+              userId,
+              kind: "user_feedback",
+              note: { not: "" },
+            },
+            orderBy: { createdAt: "desc" },
+            take: limit,
+            select: { id: true, title: true, rating: true, note: true },
+          })
+        : Promise.resolve([]),
+      prisma.feedback.findMany({
+        where: {
+          kind: "user_feedback",
+          note: { not: "" },
+          ...(userId ? { userId: { not: userId } } : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        select: { id: true, title: true, rating: true, note: true },
+      }),
+    ]);
+
+    const seen = new Set<string>();
+    const combined: FeedbackGuidanceItem[] = [];
+    for (const row of [...personalRows, ...globalRows]) {
+      const cleanNote = sanitizePromptText(row.note).slice(0, 220);
+      if (!cleanNote) continue;
+      const dedupKey = cleanNote.toLowerCase();
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      combined.push({
+        id: row.id,
+        area: row.title || "General",
+        rating: row.rating,
+        note: cleanNote,
+      });
+      if (combined.length >= limit) break;
+    }
+
+    return combined;
+  } catch (err) {
+    console.warn("[learning] Could not load feedback guidance:", err);
+    return [];
+  }
+}
+
+export function formatFeedbackGuidanceBlock(items: FeedbackGuidanceItem[]): string {
+  if (!items || items.length === 0) return "";
+  const lines = items.map((item) => {
+    const tag = item.rating === "up" ? "Keep doing" : "Improve";
+    return `- [${item.area} · ${tag}] ${item.note}`;
+  });
+  return [
+    "## Past Tester Feedback (apply these lessons to improve your response)",
+    ...lines,
+  ].join("\n");
+}

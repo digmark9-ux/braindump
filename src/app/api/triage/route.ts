@@ -14,6 +14,7 @@ import { authOptions } from "@/lib/auth";
 import { createGmailHelpers } from "@/lib/connectors/gmail";
 import { generateJSON } from "@/lib/gemini";
 import { buildPreferenceInstruction, sanitizePreferences } from "@/lib/preferences";
+import { formatFeedbackGuidanceBlock, getRecentFeedbackGuidance } from "@/lib/learning";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -221,11 +222,17 @@ export async function POST(req: NextRequest) {
       JSON.stringify(compactForPrompt, null, 2),
     ].join("\n");
 
+    const feedbackBlock = formatFeedbackGuidanceBlock(
+      await getRecentFeedbackGuidance(session.userId, 5)
+    );
     let analysisMap = new Map<string, GeminiTriageResult["items"][number]>();
     try {
       const parsed = await generateJSON<GeminiTriageResult>(prompt, {
-        systemInstruction:
-          `You are BrainDump's interactive inbox assistant. Be sharp, concise, and genuinely helpful. Return valid JSON only.\n\n${prefBlock}`,
+        systemInstruction: [
+          "You are BrainDump's interactive inbox assistant. Be sharp, concise, and genuinely helpful. Return valid JSON only.",
+          prefBlock,
+          ...(feedbackBlock ? [feedbackBlock] : []),
+        ].join("\n\n"),
       });
       if (Array.isArray(parsed?.items)) {
         for (const row of parsed.items) {

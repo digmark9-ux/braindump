@@ -57,17 +57,13 @@ function getStarterQuestions(preferences?: UserPreferences): string[] {
   ];
 }
 
-import { runDemoAdvisor } from "@/lib/demo-data";
-
 interface CapabilityAdvisorProps {
-  demoMode?: boolean;
   preferences?: UserPreferences;
   onSelectPrompt: (prompt: string, mode: ExecutionMode, runImmediately?: boolean) => void;
   onOpenInbox: () => void;
 }
 
 export default function CapabilityAdvisor({
-  demoMode = false,
   preferences,
   onSelectPrompt,
   onOpenInbox,
@@ -90,11 +86,6 @@ export default function CapabilityAdvisor({
     setQuestion(clean);
 
     try {
-      if (demoMode) {
-        await new Promise((r) => setTimeout(r, 180));
-        setAnswer(runDemoAdvisor(clean, preferences));
-        return;
-      }
       const res = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
